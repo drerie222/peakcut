@@ -444,26 +444,6 @@ class Session:
             self.chat_on = False
             self.stop_flag.wait(5)
 
-    def _chat_spike(self, s, e):
-        """True if chat was at least 3x busier than usual during (and just after) these seconds.
-
-        The crowd is counted as people, not messages: ten people saying "GG" is a reaction, one
-        person saying "GG" ten times is a bot."""
-        elapsed = self.samples / SR
-        if not self.chat_total or elapsed < 60:
-            return False
-        avg = self.chat_total / elapsed
-        a, b = int(s), int(e) + 6
-        rate = sum(self.chat.get(t, 0) for t in range(a, b + 1)) / (b - a + 1)
-        if rate <= max(3 * avg, 1.0):
-            return False
-        people = self.chat_people()
-        if not people:
-            return True
-        p_avg = sum(len(v) for v in people.values()) / max(1, len(people))
-        p_rate = sum(len(people.get(t, ())) for t in range(a, b + 1)) / (b - a + 1)
-        return p_rate >= max(2.0, 1.5 * p_avg)
-
     def chat_people(self):
         """Second -> how many different people were talking, where that is known.
 
@@ -511,12 +491,29 @@ class Session:
 
     AUTO_BEFORE, AUTO_AFTER, AUTO_GAP = 30, 20, 60   # seconds of stream sent around a jump; least time between jumps
     WATCH_BEFORE, WATCH_AFTER = 50, 35
-    JUMP = 0.6                                        # 60% louder or busier than the last three minutes
+    JUMP = 0.6                                        # 60% louder or busier than the last three minutes, when no creator percentage is set
+
+    def _jump_fraction(self) -> float:
+        """How much louder or busier than the recent average counts as a jump. 0.6 means 60 percent.
+
+        The creator setting auto_jump_pct is that number in percent (60, the usual one, is the same as
+        JUMP). A missing or unusable value keeps the built-in 60 percent. Saved values are already kept
+        between 20 and 300; the same bounds are applied here so a hand-edited file cannot go outside them."""
+        raw = self.settings.get("auto_jump_pct")
+        if raw is None or raw == "":
+            return self.JUMP
+        try:
+            pct = float(raw) / 100.0
+        except (TypeError, ValueError):
+            return self.JUMP
+        if pct != pct:                                # NaN
+            return self.JUMP
+        return min(3.0, max(0.20, pct))
 
     def _watch_spikes(self):
         """Always on. Keep a running average of loudness and chat over the last three minutes (leaving out the
-        last few seconds), and mark a moment when the last five seconds jump a set percentage above it. Nothing is
-        sent yet: the AI gets that moment once its transcript is ready, with the half minute before it."""
+        last few seconds), and mark a moment when the last five seconds jump by the creator's percentage above
+        it. Nothing is sent yet: the AI gets that moment once its transcript is ready, with the half minute before it."""
         with self.lock:
             n = len(self.db)
             if n < 60:
@@ -531,7 +528,7 @@ class Session:
         amp = 10 ** (db / 20)                       # loudness as plain level, so a percentage means something
         base, cur = float(amp[:-10].mean()), float(amp[-5:].mean())
         loud_jump = cur / max(base, 1e-6) - 1
-        pct = self.JUMP
+        pct = self._jump_fraction()
         why = []
         if loud_jump >= pct and cur >= 0.035:
             why.append(f"loudness +{round(loud_jump * 100)}%")

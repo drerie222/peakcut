@@ -6,9 +6,15 @@ request to the same address `git` itself uses, which has no hourly allowance to 
 changes does it ask GitHub's API what was added, to show the list. Nothing about this computer or its users is
 sent. The owner sees a notice in the dashboard within a minute or two, with no restart.
 
-    PEAKCUT_UPDATE_REPO     where to look (default: the project's own repository; a fork points at itself)
+This looks at commits on a branch, not at GitHub Releases. A repository with no releases is fine. If the branch
+cannot be read, or the network is down, the dashboard stays as it was: no notice and no error.
+
+    PEAKCUT_REPO            which repository (owner/name). Also the dashboard's GitHub button.
+                            Default: drerie222/peakcut. See config.github_repo.
+    PEAKCUT_UPDATE_REPO     older name for the same repository, used only when PEAKCUT_REPO is unset
     PEAKCUT_UPDATE_BRANCH   which branch (default: main)
     PEAKCUT_UPDATE_CHECK=0  never look"""
+import os
 import re
 import threading
 import time
@@ -17,9 +23,19 @@ import httpx
 
 from . import config
 
-REPO = (config.env("PEAKCUT_UPDATE_REPO") or "haziqahmedqasmi/peakcut").strip().strip("/")
+REPO = config.REPO
 BRANCH = (config.env("PEAKCUT_UPDATE_BRANCH") or "main").strip()
-ON = config.env("PEAKCUT_UPDATE_CHECK", "1") != "0" and bool(re.fullmatch(r"[\w.\-]+/[\w.\-]+", REPO))
+
+
+def updates_on(environ=None) -> bool:
+    """True when the check should ask GitHub. Off when the switch is off, or the repository is not owner/name."""
+    e = os.environ if environ is None else environ
+    if e.get("PEAKCUT_UPDATE_CHECK", "1") == "0":
+        return False
+    return bool(re.fullmatch(r"[\w.\-]+/[\w.\-]+", config.github_repo(e)))
+
+
+ON = updates_on()
 EVERY = 60
 UA = {"User-Agent": "PeakCut-update-check"}
 _state = {"checked": 0.0, "result": None, "seen": "", "notes": None}

@@ -172,8 +172,56 @@ def buffer_api_key() -> str:
 
 
 # The two buttons along the top of the dashboard: the project's code, and where to follow its maker (feedback goes
-# there too). Set either to an empty value to hide that button, or point them at your own pages in a fork.
-REPO_URL = env("PEAKCUT_REPO_URL", "https://github.com/haziqahmedqasmi/peakcut").strip()
+# there too). The code button and the "is there a newer PeakCut?" check are the same repository, so a fork sets
+# that once. Where to follow the maker is separate: leave it empty to hide that button.
+def _repo_slug(raw: str) -> str:
+    """owner/name from "owner/name" or from a GitHub page address. Anything else is returned trimmed."""
+    text = (raw or "").strip()
+    text = re.sub(r"^https?://github\.com/", "", text, flags=re.I).strip("/")
+    if text.lower().endswith(".git"):
+        text = text[:-4].strip("/")
+    parts = [p for p in text.split("/") if p]
+    if len(parts) >= 2:
+        return parts[0] + "/" + parts[1]
+    return text
+
+
+def github_repo(environ=None) -> str:
+    """The repository the update check asks. No setting means this fork.
+
+    PEAKCUT_REPO is the one to set (owner/name, or the GitHub page address). The older
+    PEAKCUT_UPDATE_REPO is used when that is unset. An older PEAKCUT_REPO_URL is used
+    only when it is a GitHub address: a button that points somewhere else does not
+    change where the update check looks."""
+    e = os.environ if environ is None else environ
+    if (e.get("PEAKCUT_REPO") or "").strip():
+        return _repo_slug(e.get("PEAKCUT_REPO") or "")
+    if (e.get("PEAKCUT_UPDATE_REPO") or "").strip():
+        return _repo_slug(e.get("PEAKCUT_UPDATE_REPO") or "")
+    url = (e.get("PEAKCUT_REPO_URL") or "").strip()
+    if url and re.match(r"https?://github\.com/", url, flags=re.I):
+        return _repo_slug(url)
+    return "drerie222/peakcut"
+
+
+def repo_url(environ=None) -> str:
+    """The address of the Star button. Empty hides the button.
+
+    When PEAKCUT_REPO is set, the button follows it. Otherwise an older PEAKCUT_REPO_URL
+    is kept as written, so a fork that already pointed the button somewhere stays there."""
+    e = os.environ if environ is None else environ
+    if not (e.get("PEAKCUT_REPO") or "").strip():
+        explicit = (e.get("PEAKCUT_REPO_URL") or "").strip()
+        if explicit:
+            return explicit
+    slug = github_repo(e)
+    if re.fullmatch(r"[\w.\-]+/[\w.\-]+", slug):
+        return f"https://github.com/{slug}"
+    return ""
+
+
+REPO = github_repo()
+REPO_URL = repo_url()
 FOLLOW_URL = env("PEAKCUT_FOLLOW_URL", "https://www.instagram.com/haziq.builds/").strip()
 
 # ---------------------------------------------------------------- limits (per user, and for the whole server)

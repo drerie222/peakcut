@@ -196,7 +196,7 @@ until there is room. (`PEAKCUT_DATA` in `.env` still works and takes priority.)
 
 ## Updating
 
-PeakCut checks GitHub once a minute while it runs. When a newer version is out, the dashboard shows a notice
+PeakCut checks GitHub once a minute while it runs, against this repository (`drerie222/peakcut`, or whatever `PEAKCUT_REPO` names). When a newer version is out, the dashboard shows a notice
 within a minute or two (no restart needed), with what changed
 and how to update: ask your AI coding assistant to do it (the notice has a sentence to paste), or run
 `git pull && pip install -r requirements.txt` in the PeakCut folder and restart it (with Docker:
