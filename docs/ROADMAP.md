@@ -1,6 +1,6 @@
 # PeakCut-Roadmap
 
-Stand: 28. November 2026. Grundlage ist [STATUS.md](STATUS.md). Die abgehakten Zeilen sind Pull Request #11 (Update-Prüfung, Sprung-Schwelle) und die ruhigen Bildfenster auf diesem Branch. Die offenen Zeilen beziehen sich auf `main` bei `503c5f6`, soweit #11 sie nicht schon erledigt hat.
+Stand: 28. November 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster und, auf diesem Branch, Aufbewahrung, Plattenbremse und zwei Aufnahmeplätze.
 
 Jede Zeile ist eine Aufgabe zum Abhaken. Aufwand meint den Umfang der Änderung, keine Kalenderdauer.
 
@@ -24,7 +24,7 @@ Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen ec
   - Kosten: keine
   - Server: nein. Wirkt dort erst nach dem nächsten Deploy, und der braucht Freigabe
 
-- [ ] **Zuschauerzahl in der Watchlist behalten und in die Auswahl geben.** `studio/profiles.py` liest sie bereits. `studio/watchlist.py` `_observation` speichert sie nicht, `studio/selection.py` `score` kennt sie nicht (`H1`). Ein gedeckelter Bonus, sichtbar in den vorhandenen Faktoren, reicht. Plattformzahlen können veraltet sein; der Bonus darf Priorität und Wartezeit nicht aushebeln.
+- [x] **Zuschauerzahl in der Watchlist behalten und in die Auswahl geben.** Erledigt auf diesem Branch. `studio/watchlist.py` speichert die Zahl aus `studio/profiles.py`. `studio/selection.py` gibt höchstens 12 Punkte dazu: 1.000 Zuschauer sind 4, 100.000 sind die Decke. Das ist weniger als ein Prioritätsschritt (15) und weniger als die Wechsel-Schwelle (25). Eine fehlgeschlagene Abfrage behält die letzte Zahl. Die Watchlist zeigt sie.
   - Aufwand: klein
   - Kosten: keine
   - Server: nein
@@ -46,10 +46,10 @@ Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen ec
 
 ## Danach
 
-- [ ] **Ablauf für fertige Clips.** Roh-`.ts` laufen im Hetzner-Profil nach 168 Stunden ab, MP4s nie (`H2`). Eine eigene Frist nur für fertige Dateien, im Dashboard sichtbar, mit Schutz für Clips, deren Buffer-Link noch gilt. Standard aus, bis der Wert bewusst gesetzt wird. Vor dem ersten scharfen Lauf auf dem Server ein Backup wie in `docs/OPERATIONS.md`.
+- [x] **Ablauf für fertige Clips.** Erledigt auf diesem Branch. Auf dem kleinen Profil: Rohdateien 168 Stunden (`PEAKCUT_RAW_RETENTION_HOURS`), gewöhnliche fertige Clips 336 Stunden (`PEAKCUT_CLIP_RETENTION_HOURS`), Prüfung, offene Freigabe und Buffer-Entwürfe 720 Stunden (`PEAKCUT_CLIP_HOLD_HOURS`). Dazu ein Ordnerbudget von 40 GB (`PEAKCUT_STORAGE_BUDGET_GB`). 0 schaltet die jeweilige Frist aus. Unter der Budget- oder Plattengrenze gehen die ältesten gewöhnlichen Dateien zuerst, Entwürfe nicht vor ihrer Frist. **Settings → Storage** und das Log nennen, was entfernt wurde. Wirkt auf einem laufenden Server erst nach dem Deploy. Vorher das Backup aus `docs/OPERATIONS.md`.
   - Aufwand: mittel
   - Kosten: keine
-  - Server: ja, sobald die Frist auf dem laufenden Volume aktiv wird. Vorher Freigabe
+  - Server: ja, sobald der Stand auf dem Volume läuft. Vorher Freigabe
 
 - [ ] **Untertitel-Politik für gemischten Ton festlegen, ohne Sprecher zu raten.** `studio/speaker.py` lässt Untertitel weg, wenn Spur 2–8 nicht bestätigt ist (`H3`). Der Mischtest in `docs/OPERATIONS.md` spricht dagegen, Parakeet die Rolle zuweisen zu lassen. Sinnvoller nächster Schritt: im Editor eine klare Wahl „keine Untertitel“ oder „eingebrannte Plattform-Untertitel als unsicher kennzeichnen“, weiterhin ohne Zitat im Hook. Eine echte Trennung braucht eine gelieferte Mikrofonspur.
   - Aufwand: mittel
@@ -83,10 +83,10 @@ Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen ec
   - Kosten: mehr Verbrauch des vorhandenen Keys. Ein neues Vision-Abo nur nach separater Freigabe
   - Server: nein
 
-- [ ] **Mehr als eine Aufnahme nur mit einer größeren Maschine.** `PEAKCUT_MAX_LIVE` anzuheben, ohne CPU, RAM und Platte zu ändern, füllt die 4 GB und die 80 GB (`H2`). Vorher ein neues Profil: Kerne, RAM, Platte, und wie viele Plätze der Score dann wirklich startet. Das ist eine Bestellung und eine Compose-Änderung.
-  - Aufwand: groß
-  - Kosten: größere Maschine oder zusätzlicher Rechner. Die optionale GPU in `deploy/gpu/` ist nur für Sprache, nicht fürs Encoding
-  - Server: ja. Ohne Freigabe nicht anfassen
+- [x] **Zweiter Aufnahmeplatz auf dem kleinen Profil, nach Messung.** Erledigt auf diesem Branch. Zwei Echtzeit-Kopien eines synthetischen 1080p30-Stroms plus ein `veryfast`-Render auf zwei CPUs: die Kopien brauchten je etwa 1 % eines Kerns und 53 MiB, der Render etwa einen Kern und 322 MiB. Zusammen blieben die Kopien in Echtzeit, der Render brauchte 5,3 statt 4,8 CPU-Sekunden. Der Standard ist `PEAKCUT_MAX_LIVE=2` (und ebenso pro Konto im Hetzner-Profil). Drei und mehr Plätze bleiben aus. Der Render läuft weiter allein; eine volle Warteschlange überspringt den Moment, statt die Aufnahme zu blockieren. Unter `PEAKCUT_DISK_TIGHT_GB` (16 im Hetzner-Profil) läuft nur eine Aufnahme.
+  - Aufwand: mittel
+  - Kosten: keine
+  - Server: nein für die Messung. Der neue Standard gilt dort erst nach dem Deploy, und der braucht Freigabe
 
 - [ ] **Hardware-Encoding nur zusammen mit der größeren Maschine.** NVENC und VAAPI kommen im Code nicht vor. QSV ist abgeschaltet, solange `PEAKCUT_LOW_RESOURCE` an ist. Auf dem aktuellen Hetzner-Profil gibt es keine GPU. Ein Encoder-Pfad lohnt erst, wenn die Maschine einen hat.
   - Aufwand: groß
@@ -114,6 +114,6 @@ Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen ec
 
 - Autopost von Watchlist-Clips auf TikTok, YouTube oder Instagram.
 - Sprecher-Erkennung auf dem gemischten Spielton mit dem vorhandenen Parakeet.
-- 30 parallele Aufnahmen auf 2 vCPU und 4 GB.
+- 30 parallele Aufnahmen auf 2 vCPU und 4 GB. Zwei Plätze sind der gemessene Standard, nicht dreißig.
 - Ein neuer Bezahldienst (zweiter KI-Anbieter, Hosting-Transkript, Publish-API), solange der vorhandene Key und Buffer-Entwürfe nicht an einem erlaubten Stream gemessen sind.
 - Den Produktionsserver aus einem Agenten-Lauf heraus aktualisieren.

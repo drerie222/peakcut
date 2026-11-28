@@ -239,6 +239,166 @@ def test_retention_and_integrations():
               sent.call_count == 1 and "below the reserve" in sent.call_args.args[1]["content"])
 
 
+def _aged(path, now, hours):
+    stamp = now - hours * 3600
+    path.write_bytes(b"x" * 4096)
+    os.utime(path, (stamp, stamp))
+
+
+def _done_clip(job, name, **extra):
+    folder = Path(job["dir"]) / "clips"
+    folder.mkdir(exist_ok=True)
+    video = folder / f"{name}.mp4"
+    clip = {"id": name, "status": "done", "file": video.name, "cover": f"{name}.jpg", "version": 1, "title": name}
+    clip.update(extra)
+    job.setdefault("clips", []).append(clip)
+    job["status"] = "done"
+    return video, clip
+
+
+def test_viewers_preemption_and_disk(owner):
+    now = time.time()
+    with ctx.as_user(owner.id):
+        rows = creators.all_creators()
+        priority_a = next(c for c in rows if c["name"] == "Kai Cenat")
+        priority_b = next(c for c in rows if c["name"] == "Buddha")
+        priority_c = next(c for c in rows if c["name"] == "Spaceboy")
+        for creator, priority in ((priority_a, "A"), (priority_b, "B"), (priority_c, "C")):
+            creator["watchlist"]["priority"] = priority
+            creator["watch_status"] = {"live_since": now, "title": "", "category": ""}
+        check("viewer points stay inside one priority step",
+              selection.viewer_points(99) == 0 and selection.viewer_points(1000) == 4
+              and selection.viewer_points(10000) == 8 and selection.viewer_points(100000) == 12
+              and selection.viewer_points(10 ** 7) == 12)
+        priority_b["watch_status"]["viewers"] = 1_000_000
+        priority_a["watch_status"]["viewers"] = 0
+        ranked = selection.rank([priority_b, priority_a], {}, now)[0]
+        check("a huge audience does not outrank the next priority", ranked[0] == priority_a)
+        priority_a["watch_status"]["viewers"] = 100_000
+        factors = selection.score(priority_a, [], now)["factors"]
+        check("the live audience is one of the visible factors",
+              any(label.endswith("live viewers") and points == 12 for label, points in factors))
+        creators.update(priority_a["id"], {"auto_watch": True})
+        seen = watchlist._observation(creators.get(priority_a["id"]), "Twitch",
+                                      {"live": True, "title": "Race", "viewers": 4321, "started": 50})
+        check("a platform viewer count is stored for the next selection",
+              seen and seen["watch_status"]["viewers"] == 4321)
+        again = watchlist._observation(creators.get(priority_a["id"]), "Twitch", {"error": "Platform rate limited."})
+        check("a failed check keeps the last viewer count", again["watch_status"]["viewers"] == 4321)
+        priority_c["watch_status"]["viewers"] = 0
+        lead = selection.score(priority_a, [], now)["points"] - selection.score(priority_c, [], now)["points"]
+        check("priority plus a full audience is enough to count as a much stronger stream", lead >= config.WATCH_SWITCH_MARGIN)
+        priority_c["watchlist"]["priority"] = "B"
+        priority_c["watch_status"]["viewers"] = 0
+        priority_b["watch_status"]["viewers"] = 1_000_000
+        gap = selection.score(priority_b, [], now)["points"] - selection.score(priority_c, [], now)["points"]
+        check("viewers alone stay under the switch margin", gap < config.WATCH_SWITCH_MARGIN and gap == 12)
+
+        stops = []
+        low = SimpleNamespace(job={"id": "job-low", "creator": priority_c["id"], "watch_broadcast": "low"},
+                              started_at=now - config.WATCH_MIN_SEC, stop=lambda note: stops.append(("low", note)))
+        high = SimpleNamespace(job={"id": "job-high", "creator": priority_a["id"], "watch_broadcast": "high"},
+                               started_at=now - config.WATCH_MIN_SEC, stop=lambda note: stops.append(("high", note)))
+        challenger = {"id": priority_b["id"]}
+        scores = {priority_c["id"]: {"points": 0}, priority_a["id"]: {"points": 80},
+                  priority_b["id"]: {"points": 40}}
+        own = {priority_c["id"]: low, priority_a["id"]: high}
+        watchlist._challengers.pop(owner.id, None)
+        with patch.object(jobs, "save"):
+            watchlist._handoff(own, [challenger], scores, 0, now)
+            check("the first look at a stronger stream does not interrupt anyone", not stops)
+            watchlist._handoff(own, [challenger], scores, 0, now)
+            check("a sustained lead preempts only the lower recording",
+                  [item[0] for item in stops] == ["low"] and "sustained selection lead" in stops[0][1])
+            stops.clear()
+            watchlist._challengers.pop(owner.id, None)
+            scores[priority_b["id"]]["points"] = 10
+            watchlist._handoff(own, [challenger], scores, 0, now)
+            watchlist._handoff(own, [challenger], scores, 0, now)
+            check("a small lead never preempts, even on the second look", not stops)
+        with patch.object(load, "disk_tight", return_value=True):
+            paused = watchlist._relieve_disk(
+                {priority_c["id"]: low, priority_a["id"]: high},
+                {priority_c["id"]: {"points": 0}, priority_a["id"]: {"points": 80}})
+        check("low disk pauses the weaker recording and leaves the stronger one running",
+              paused == [priority_c["id"]] and stops[-1][0] == "low" and "disk space is low" in stops[-1][1])
+        with (patch.object(load, "render_disk_full", return_value=True), patch.object(storage, "sweep", return_value=0)):
+            check("a full disk refuses a new recording after cleanup has had a turn",
+                  "not enough disk space" in live.recording_blocked_reason())
+        with (patch.object(load, "render_disk_full", return_value=False),
+              patch.object(load, "disk_tight", return_value=True),
+              patch.object(live, "recording_count", return_value=1)):
+            check("tight disk keeps the recording already running and waits to start another",
+                  "only one stream" in live.recording_blocked_reason())
+        with (patch.object(load, "render_disk_full", return_value=False),
+              patch.object(load, "disk_tight", return_value=True),
+              patch.object(live, "recording_count", return_value=0)):
+            check("the first recording can still start while disk space is tight",
+                  live.recording_blocked_reason() == "")
+        with jobs._recording_render_lock:
+            jobs._recording_renders.clear()
+            started = time.monotonic()
+            filled = [jobs.enqueue_recording_render(lambda: None) for _ in range(config.MAX_QUEUED_RENDERS)]
+            blocked = jobs.enqueue_recording_render(lambda: None)
+            jobs._recording_renders.clear()
+        check("a full render queue rejects the moment immediately so recording can continue",
+              all(filled) and blocked is False and time.monotonic() - started < 0.5)
+
+
+def test_finished_clip_retention():
+    now = time.time()
+    ordinary = jobs.create({"type": "file", "name": "Old clip"}, {}, enqueue=False)
+    draft = jobs.create({"type": "file", "name": "Draft clip"}, {}, enqueue=False)
+    fresh = jobs.create({"type": "file", "name": "Fresh clip"}, {}, enqueue=False)
+    busy = jobs.create({"type": "file", "name": "Busy clip"}, {}, enqueue=False)
+    ordinary_path, ordinary_clip = _done_clip(ordinary, "oldclip")
+    draft_path, draft_clip = _done_clip(draft, "draftclip", watch_export={"state": "draft"})
+    fresh_path, _fresh_clip = _done_clip(fresh, "freshclip")
+    busy_path, busy_clip = _done_clip(busy, "busyclip")
+    busy_clip["status"] = "queued"
+    for path in (ordinary_path, draft_path, busy_path):
+        _aged(path, now, 1000)
+        cover = path.with_suffix(".jpg")
+        _aged(cover, now, 1000)
+    fresh_path.write_bytes(b"x" * 2048)
+    with (patch.object(config, "CLIP_RETENTION_HOURS", 24), patch.object(config, "CLIP_HOLD_HOURS", 24 * 400),
+          patch.object(config, "RAW_RETENTION_HOURS", 0), patch.object(config, "STORAGE_BUDGET_GB", 0)):
+        storage.sweep(now)
+        check("an ordinary finished clip past its clock is removed",
+              not ordinary_path.exists() and ordinary_clip.get("outputs_expired") and not ordinary_path.with_suffix(".jpg").exists())
+        check("a Buffer draft is kept past the ordinary clock", draft_path.exists() and not draft_clip.get("outputs_expired"))
+        check("a clip that is still being made is kept", busy_path.exists())
+        check("a recent finished clip is kept", fresh_path.exists())
+        draft_clip["buffer_remote_status"] = "sent"
+        draft_clip["watch_export"] = {"state": "draft"}
+        storage.sweep(now)
+        check("a sent draft follows the ordinary clock once it has been handled",
+              not draft_path.exists() and draft_clip.get("outputs_expired"))
+    kept = jobs.create({"type": "file", "name": "Review clip"}, {}, enqueue=False)
+    victim = jobs.create({"type": "file", "name": "Budget clip"}, {}, enqueue=False)
+    kept_path, kept_clip = _done_clip(kept, "reviewclip", watch_export={"state": "held"})
+    victim_path, victim_clip = _done_clip(victim, "budgetclip")
+    _aged(kept_path, now, 48)
+    _aged(victim_path, now, 72)
+    young = jobs.create({"type": "file", "name": "Young budget"}, {}, enqueue=False)
+    young_path, _young_clip = _done_clip(young, "youngclip")
+    young_path.write_bytes(b"x" * 1024)
+    with (patch.object(config, "CLIP_RETENTION_HOURS", 0), patch.object(config, "CLIP_HOLD_HOURS", 0),
+          patch.object(config, "RAW_RETENTION_HOURS", 0), patch.object(config, "STORAGE_BUDGET_GB", 0.000001)):
+        storage.sweep(now)
+        check("a size limit deletes the oldest ordinary clip and keeps review and fresh files",
+              not victim_path.exists() and victim_clip.get("outputs_expired")
+              and kept_path.exists() and young_path.exists())
+    report = storage.last_cleanup()
+    check("cleanup says what it removed",
+          report and report["removed"] >= 1 and "finished clip" in report["note"] and "review" in report["note"])
+    shown = storage.info(False)
+    check("the storage page shows the clocks, the budget and the last cleanup",
+          shown["retention"]["clip_hours"] == config.CLIP_RETENTION_HOURS
+          and shown["retention"]["budget_gb"] == config.STORAGE_BUDGET_GB
+          and shown["retention"]["last"]["note"] == report["note"])
+
+
 def main():
     db.init()
     owner, _ = auth._create("hetzner-owner@example.test", "Owner")
@@ -254,6 +414,8 @@ def main():
     with ctx.as_user(owner.id):
         test_limits()
         test_retention_and_integrations()
+        test_viewers_preemption_and_disk(owner)
+        test_finished_clip_retention()
     work.cleanup()
     return bool(fails)
 

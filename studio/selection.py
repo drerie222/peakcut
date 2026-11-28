@@ -1,8 +1,20 @@
 """Rank observed live streams using platform metadata and the work this account has already done."""
+import math
+
 from . import config, games
 
 _PRIORITY = {"A": 30, "B": 15, "C": 0}
 _GTA = "Grand Theft Auto VI"
+# One priority step is 15 points and a switch needs 25. Viewers can move a stream up,
+# but not past the next priority on their own, and not enough to thrash a recording by themselves.
+_VIEWER_CAP = 12
+
+
+def viewer_points(viewers):
+    """A small bonus for the live audience. 100 viewers is 0, 1,000 is 4, 100,000 is the cap of 12."""
+    if isinstance(viewers, bool) or not isinstance(viewers, int) or viewers < 100:
+        return 0
+    return min(_VIEWER_CAP, int(4 * math.log10(viewers / 100)))
 
 
 def score(creator, history, now):
@@ -14,6 +26,10 @@ def score(creator, history, now):
         parts.append(("GTA VI platform category", config.WATCH_GTA_CATEGORY_POINTS))
     elif not category and games.detect(status.get("title"))[0] == _GTA:
         parts.append(("GTA VI in title, unverified", config.WATCH_GTA_TITLE_POINTS))
+
+    viewers = status.get("viewers")
+    if isinstance(viewers, int) and not isinstance(viewers, bool) and viewers >= 0:
+        parts.append((f"{viewers} live viewers", viewer_points(viewers)))
 
     recent = [j for j in history if j["created"] >= now - 86400 and j.get("duration", 0) > 0]
     last_end = max((j["created"] + j["duration"] for j in recent), default=0)

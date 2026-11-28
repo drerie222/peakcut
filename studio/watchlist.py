@@ -29,6 +29,16 @@ _decisions = {}
 _challengers = {}
 
 
+def _viewers(value):
+    """A live audience count from a platform check, or None when the check did not include one."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = int(value)
+    if number < 0 or number > 50_000_000:
+        return None
+    return number
+
+
 def channel_url(raw):
     """Validate an editable watchlist entry and share lookups across equivalent URLs."""
     url = urlsplit(raw if "://" in raw else "https://" + raw)
@@ -106,9 +116,17 @@ def _observation(c, platform, info):
         broadcast = ""
     title = str(info.get("title") or old.get("title") or "")[:160] if state != "offline" else ""
     since = old.get("live_since") if broadcast and broadcast == old.get("broadcast") else None
+    if error:
+        viewers = old.get("viewers")
+    elif state == "offline":
+        viewers = None
+    else:
+        viewers = _viewers(info.get("viewers"))
+        if viewers is None:
+            viewers = old.get("viewers")
     value = {"state": state, "platform": platform, "title": title, "error": error, "broadcast": broadcast,
              "live_since": since or (time.time() if broadcast else None),
-             "category": str(info.get("category") or "")[:100],
+             "category": str(info.get("category") or "")[:100], "viewers": viewers,
              "embed": info.get("embed") or "", "started": info.get("started")}
     current = creators.watch_status(c["id"], c["channel"], value)
     if not current:
@@ -152,6 +170,31 @@ def _can_record(c, history, now):
     return len(failed) < 3 and (not failed or now - failed[0]["created"] >= 120 * 2 ** (len(failed) - 1))
 
 
+def _lowest_session(own, rows):
+    """The recording that should give way first: the lowest score, and the older one when they tie."""
+    return min(own.values(), key=lambda s: ((rows.get(s.job.get("creator")) or {}).get("points", 0), s.started_at))
+
+
+def _handoff(own, waiting, rows, last_switch, now):
+    """Offer the weakest current recording to a stronger stream. One handoff per check, with the usual pause."""
+    if not own:
+        _challengers.pop(ctx.uid(), None)
+        return
+    _rotate(_lowest_session(own, rows), waiting, rows, last_switch, now)
+
+
+def _relieve_disk(own, rows):
+    """Keep the strongest recording when the disk is tight, and pause the others."""
+    if not load.disk_tight() or len(own) <= 1:
+        return []
+    ranked = sorted(own.values(), key=lambda s: ((rows.get(s.job.get("creator")) or {}).get("points", 0), s.started_at))
+    paused = []
+    for session in ranked[:-1]:
+        session.stop("Paused because disk space is low. The stronger recording continues.")
+        paused.append(session.job.get("creator"))
+    return paused
+
+
 def _rotate(active, waiting, rows, last_switch, now):
     uid = ctx.uid()
     if not active or not waiting or not active.job.get("watch_broadcast"):
@@ -185,6 +228,11 @@ def poll(todo):
     # Fetch the current settings after the network checks. A disabled or edited channel stays stopped.
     limit = recording_limit()
     full, busy = load.render_disk_full(), load.busy()
+    if full:
+        from . import storage
+        storage.sweep(reason="disk")
+        load.refresh_disk()
+        full = load.render_disk_full()
     day = time.strftime("%Y-%m-%d")
     if not full:
         health = "CPU or memory load is high." if busy else "Watchlist is checking channels."
@@ -206,7 +254,14 @@ def poll(todo):
     order, rows = selection.rank(candidates, by_creator, now)
     rows.update(blocked)
     own = {s.job["creator"]: s for s in live.active_mine()}
+    paused = _relieve_disk(own, rows) if load.disk_tight() else []
+    if paused:
+        own = {s.job["creator"]: s for s in live.active_mine()}
+        limit = min(limit, 1)
+    elif load.disk_tight():
+        limit = min(limit, 1)
     waiting = [c for c in order if c["id"] not in own]
+    tight = load.disk_tight() and (own or live.recording_count() >= 1)
     switched = max((j for j in history if j.get("watch_switched_at")), key=lambda j: j["watch_switched_at"], default={})
     last_switch = switched.get("watch_switched_at", 0)
     if now - last_switch < config.WATCH_COOLDOWN_SEC:
@@ -216,16 +271,22 @@ def poll(todo):
     for c in order:
         row = rows[c["id"]]
         row["reason"] = ("Recording · retaining the current slot" if c["id"] in own
-                         else "Waiting for disk space" if full else "Waiting for CPU or memory" if busy
+                         else "Waiting for disk space" if full or tight else "Waiting for CPU or memory" if busy
                          else "Waiting for the next turn · long wait" if row["waiting_sec"] >= config.WATCH_FAIR_WAIT_SEC
                          else "Waiting for a recording slot")
+    for creator in paused:
+        if creator in rows:
+            rows[creator]["reason"] = "Paused because disk space is low"
     if full or busy or limit == 0:
         _challengers.pop(ctx.uid(), None)
         _show(rows)
         return
     if live.recording_count() >= limit:
-        if limit == 1 and len(own) == 1:
-            _rotate(next(iter(own.values())), waiting, rows, last_switch, now)
+        # A tight disk already paused the extra recordings. Do not swap the one that remains.
+        if own and not tight:
+            _handoff(own, waiting, rows, last_switch, now)
+        else:
+            _challengers.pop(ctx.uid(), None)
         _show(rows)
         return
     _challengers.pop(ctx.uid(), None)

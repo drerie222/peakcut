@@ -17,6 +17,11 @@ from . import config
 BUSY_CPU = float(config.env("PEAKCUT_BUSY_CPU", "82"))          # percent: above this, no extra videos are started
 MIN_FREE_RAM_GB = float(config.env("PEAKCUT_MIN_FREE_RAM_GB", "1.5"))
 MIN_FREE_DISK_GB = float(config.env("PEAKCUT_MIN_FREE_DISK_GB", "3"))
+# Below this, a second recording waits. It defaults to the hard stop. The Hetzner profile raises it
+# so the second stream pauses while there is still room to finish the one that is already running.
+_tight = config.env("PEAKCUT_DISK_TIGHT_GB", "")
+DISK_TIGHT_GB = max(MIN_FREE_DISK_GB, float(_tight)) if _tight else MIN_FREE_DISK_GB
+_DISK_RELIEF_GB = 2.0          # once recordings have been cut back, wait for this much extra room before restoring them
 _CGROUP_ROOT = Path("/sys/fs/cgroup")
 _CGROUP_MEMBERSHIP = Path("/proc/self/cgroup")
 
@@ -179,6 +184,20 @@ def busy() -> bool:
     return _state["cpu"] >= BUSY_CPU or _state["ram_free"] < MIN_FREE_RAM_GB
 
 
+def refresh_disk():
+    """Read free space now. Cleanup calls this so a decision is not stuck on the last sample."""
+    try:
+        _state["disk_free"] = shutil.disk_usage(config.DATA_DIR).free / 1e9
+        _state["render_free"] = shutil.disk_usage(tempfile.gettempdir()).free / 1e9
+        _state["at"] = time.time()
+    except OSError:
+        pass
+
+
+def _free_gb() -> float:
+    return min(_state.get("disk_free", 99.0), _state.get("render_free", 99.0))
+
+
 def disk_full() -> bool:
     start()
     return _state["disk_free"] < MIN_FREE_DISK_GB
@@ -191,6 +210,23 @@ def memory_low() -> bool:
 
 def render_disk_full() -> bool:
     return disk_full() or _state.get("render_free", 99) < MIN_FREE_DISK_GB
+
+
+_relief = {"on": False}
+
+
+def disk_tight() -> bool:
+    """True when a second recording should wait. Stays on until a little extra room comes back,
+    so a recording is not stopped and started again every time the number wobbles."""
+    start()
+    free = _free_gb()
+    if free < DISK_TIGHT_GB:
+        _relief["on"] = True
+        return True
+    if _relief["on"] and free < DISK_TIGHT_GB + _DISK_RELIEF_GB:
+        return True
+    _relief["on"] = False
+    return False
 
 
 def wait_for_disk():
@@ -247,4 +283,5 @@ def ffmpeg_threads():
 def state() -> dict:
     start()
     return {"cpu": round(_state["cpu"]), "ram_free_gb": round(_state["ram_free"], 1), "disk_free_gb": round(_state["disk_free"], 1),
-            "busy": busy(), "busy_cpu": BUSY_CPU}
+            "busy": busy(), "busy_cpu": BUSY_CPU, "disk_tight": disk_tight(),
+            "min_free_gb": MIN_FREE_DISK_GB, "tight_gb": DISK_TIGHT_GB}

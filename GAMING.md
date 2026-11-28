@@ -168,9 +168,11 @@ The suite prints how many checks passed, so this page does not keep a number.
    Importing again keeps edited links and settings. New entries start disabled. Enable channels you have permission
    to record and reuse. **Edit** opens the existing creator setup, where you can change the channel, gameplay
    layout, clip duration or priority.
-2. Set the recording limit in Watchlist. The server allows one simultaneous recording by default.
-   Change `PEAKCUT_MAX_LIVE` and restart PeakCut to raise the server ceiling. A lower Watchlist limit also applies
+2. Set the recording limit in Watchlist. The small-server profile allows two simultaneous recordings.
+   Change `PEAKCUT_MAX_LIVE` and restart PeakCut to raise or lower the server ceiling. A lower Watchlist limit also applies
    to new automatic recordings. CPU, free memory and disk space can delay recording while checks continue.
+   Below `PEAKCUT_DISK_TIGHT_GB` only one recording runs. The render queue stays at one clip at a time, so a render
+   does not stop the recordings.
 3. For Discord, inject `DISCORD_CLIPS_WEBHOOK_URL` for **#clips**, `DISCORD_LIVE_WEBHOOK_URL` for **#live-streams**
    and `DISCORD_STATUS_WEBHOOK_URL` for **#status** through your deployment's secrets or ignored `.env`.
    A blank secret disables that feed. The channels receive ready clips and draft reviews, live transitions,
@@ -181,11 +183,13 @@ The suite prints how many checks passed, so this page does not keep a number.
    The link stays available for that rendered version until it is revoked or the clip changes.
 
 PeakCut checks active entries about every two minutes and spaces new platform requests. Its shared cache and
-rate-limit backoff apply across users. Selection considers priority, GTA VI category or title, time waiting,
-recording time and finished clips. The watchlist shows the score and the current reason. With one recording
-slot, a waiting streamer gets a turn after 60 minutes by default. Earlier switches require a sustained lead,
-minimum recording time and cooldown. A failed start can be retried up to three times per broadcast. Disabling
-a streamer stops that streamer's watchlist recording. See the [Hetzner operating profile](HETZNER.md).
+rate-limit backoff apply across users. Selection considers priority, the live viewer count, GTA VI category or
+title, time waiting, recording time and finished clips. The viewer bonus is capped, so it cannot outrank the next
+priority by itself. The watchlist shows the score, the viewer count and the current reason. When every slot is
+busy, the lowest-scoring recording can be handed to a much stronger stream. That still needs a sustained lead,
+minimum recording time and a cooldown, so it does not thrash. A waiting streamer also gets a turn after 60 minutes
+by default. A failed start can be retried up to three times per broadcast. Disabling a streamer stops that
+streamer's watchlist recording. See the [Hetzner operating profile](HETZNER.md).
 
 The watchlist uses loudness and chat to locate possible reactions. A vision-capable model can check nearby buffered
 frames for a clear action and payoff. Overlapping windows are filtered before rendering. The preset allows clips up

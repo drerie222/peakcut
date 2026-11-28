@@ -124,7 +124,7 @@ def test_defaults():
     session = live.Session(rec, creators.DEFAULTS)
     check("new live gaming clips resolve their default when the game becomes known",
           session._clip_layout() == render.FULL_GAMEPLAY)
-    with patch.object(jobs, "submit_live"):
+    with patch.object(jobs, "enqueue_recording_render", return_value=True):
         session._add_clip({"start": 3, "end": 5})
     check("live queue entries record the concrete layout", rec["clips"][0]["layout"] == render.FULL_GAMEPLAY)
     old = {**clip_for("gameplay"), "status": "done", "version": 1}

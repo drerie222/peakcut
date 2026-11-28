@@ -337,6 +337,8 @@ def submit(fn):
 def submit_live(fn):
     """Live-stream renders and cleanups: their own worker, so a long video can never hold them up."""
     _live_q.put(ctx.bind(fn))
+    with _recording_render_lock:
+        _recording_render_lock.notify()
 
 
 
@@ -345,11 +347,31 @@ def try_submit_live(fn):
         _live_q.put_nowait(ctx.bind(fn))
     except queue.Full:
         return False
+    with _recording_render_lock:
+        _recording_render_lock.notify()
     return True
 
 
+# Clips found while recording wait here. The recorder never blocks on this line:
+# a full render queue skips the moment and the stream keeps going.
+_recording_renders = collections.deque()
+_recording_render_lock = threading.Condition(threading.RLock())
+
+
+def enqueue_recording_render(fn) -> bool:
+    """Queue one live clip. False when four are already waiting, without making the recorder wait."""
+    with _recording_render_lock:
+        if len(_recording_renders) >= config.MAX_QUEUED_RENDERS:
+            return False
+        _recording_renders.append(ctx.bind(fn))
+        _recording_render_lock.notify()
+        return True
+
+
 def live_waiting():
-    return _live_q.qsize()
+    with _recording_render_lock:
+        extra = len(_recording_renders)
+    return _live_q.qsize() + extra
 
 
 def add_timing(job, stage, seconds):
@@ -358,9 +380,22 @@ def add_timing(job, stage, seconds):
         stats[stage + "_seconds"] = round(stats.get(stage + "_seconds", 0) + seconds, 2)
         stats[stage + "_runs"] = stats.get(stage + "_runs", 0) + 1
 
+def _next_live_task(live_q):
+    """A clip from a recording goes first, then the other live work. One runs at a time."""
+    with _recording_render_lock:
+        while True:
+            if _recording_renders:
+                return _recording_renders.popleft()
+            try:
+                return live_q.get_nowait()
+            except queue.Empty:
+                _recording_render_lock.wait(timeout=0.5)
+
+
 def _live_worker():
+    live_q = _live_q
     while True:
-        fn = _live_q.get()
+        fn = _next_live_task(live_q)
         try:
             fn()
         except Exception:  # noqa: BLE001

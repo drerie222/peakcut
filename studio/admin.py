@@ -36,7 +36,7 @@ def _log(c, admin_id: str, action: str, target_id: str = None, detail: str = "")
 
 # ---------------------------------------------------------------- the dashboard
 def overview() -> dict:
-    from . import ai, auth, jobs, live, load, mailer, transcribe
+    from . import ai, auth, jobs, live, load, mailer, storage, transcribe
     now = time.time()
     midnight = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
     d7, d30 = now - 7 * 86400, now - 30 * 86400
@@ -94,6 +94,7 @@ def overview() -> dict:
         "server": {"speech_model": transcribe.model_ready(), "ai_key": ai.ready(), "ai_provider": ai.label(),
                    "ai_model": (ai.models() or [""])[0], "google": auth.google_ready(), "mail": mailer.ready(),
                    "free_gb": round(shutil.disk_usage(config.DATA_DIR).free / 1e9, 1),
+                   "cleanup": (storage.last_cleanup() or {}).get("note") or "",
                    "load": load.state(), "running": jobs.running_now(), "waiting": jobs.waiting_total(),
                    "database": config.DATABASE_URL.split(":", 1)[0].split("+")[0]}}
 
