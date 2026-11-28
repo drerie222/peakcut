@@ -1,0 +1,114 @@
+# PeakCut-Roadmap
+
+Stand: 28. November 2026, `main` bei `503c5f6`. Grundlage ist [STATUS.md](STATUS.md).
+
+Jede Zeile ist eine Aufgabe zum Abhaken. Aufwand meint den Umfang der Änderung, keine Kalenderdauer.
+
+- **klein:** ein vorhandenes Modul, Tests daneben, kein neues System
+- **mittel:** mehrere Module oder ein neues Signal, mit Tests
+- **groß:** neues Verhalten über Plattformen oder eine andere Maschine
+
+**Kosten** und **Server** sind getrennt, weil beides eine Freigabe braucht. „Kosten: keine“ heißt kein neuer Vertrag. Ein vorhandener KI-Key kann trotzdem mehr Aufrufe erzeugen. „Server: nein“ heißt, der Code kann hier entstehen und getestet werden, ohne den Produktionsserver anzufassen. Ausrollen bleibt ein eigener Schritt.
+
+Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen echten Buffer-, Discord- oder TikTok-Aufruf scharf. Live-Abnahme nur mit einem Stream, dessen Aufnahme und Weiterverwendung erlaubt ist.
+
+## Zuerst
+
+- [ ] **Pull Request #9 lesen und entscheiden.** Er ergänzt planmäßige Bildfenster für ruhige Gaming-Momente, den Fall, der auf `main` am meisten Clips kostet (`H1` in STATUS.md). CI auf dem Branch ist grün. Vor dem Merge den Branch selbst gegen `main` lesen und `python tests/run.py` darauf laufen lassen. Der PR-Text nennt 728 Prüfungen; diese Bestandsaufnahme hat den Branch nicht ausgeführt.
+  - Aufwand: mittel (Review, nicht neu schreiben)
+  - Kosten: mehr Aufrufe an den schon eingestellten KI-Key. Kein neuer Anbieter.
+  - Server: nein, bis der Merge bewusst ausgerollt wird
+
+- [ ] **Update-Prüfung und Dashboard-Links auf diesen Fork stellen.** Standard in `studio/updates.py` und `studio/config.py` ist `haziqahmedqasmi/peakcut` (`M1`). `PEAKCUT_UPDATE_REPO=drerie222/peakcut` gehört in `.env.example` und ins Hetzner-Profil, die Code-Standards auf dasselbe Repo. Den Follow-Link nur ändern, wenn ein eigener Zielkanal feststeht.
+  - Aufwand: klein
+  - Kosten: keine
+  - Server: nein. Wirkt dort erst nach dem nächsten Deploy, und der braucht Freigabe
+
+- [ ] **Zuschauerzahl in der Watchlist behalten und in die Auswahl geben.** `studio/profiles.py` liest sie bereits. `studio/watchlist.py` `_observation` speichert sie nicht, `studio/selection.py` `score` kennt sie nicht (`H1`). Ein gedeckelter Bonus, sichtbar in den vorhandenen Faktoren, reicht. Plattformzahlen können veraltet sein; der Bonus darf Priorität und Wartezeit nicht aushebeln.
+  - Aufwand: klein
+  - Kosten: keine
+  - Server: nein
+
+- [ ] **Tote Schalter entfernen oder anschließen.** `auto_jump_pct` wirkt nicht, `Session._chat_spike` wird nicht aufgerufen, `brain.find_live_clips` hat keinen Aufrufer, `GAMING.md` beschreibt den alten Namen (`M5`). Entweder die gespeicherte Prozentzahl in `_watch_spikes` benutzen oder das Feld aus Creator-Setup und Doku nehmen. Dieselbe Runde: die Testzahlen 623 und 642 in `HETZNER.md` und `docs/OPERATIONS.md` auf den aktuellen Lauf stellen.
+  - Aufwand: klein
+  - Kosten: keine
+  - Server: nein
+
+- [ ] **Pull Request #2 schließen, nicht mergen.** Die Discord-Nachrichten sind auf `main`. Der offene Branch ist der Stand vom 18. November (`N3`).
+  - Aufwand: klein, nur GitHub
+  - Kosten: keine
+  - Server: nein
+
+## Danach
+
+- [ ] **Ablauf für fertige Clips.** Roh-`.ts` laufen im Hetzner-Profil nach 168 Stunden ab, MP4s nie (`H2`). Eine eigene Frist nur für fertige Dateien, im Dashboard sichtbar, mit Schutz für Clips, deren Buffer-Link noch gilt. Standard aus, bis der Wert bewusst gesetzt wird. Vor dem ersten scharfen Lauf auf dem Server ein Backup wie in `docs/OPERATIONS.md`.
+  - Aufwand: mittel
+  - Kosten: keine
+  - Server: ja, sobald die Frist auf dem laufenden Volume aktiv wird. Vorher Freigabe
+
+- [ ] **Untertitel-Politik für gemischten Ton festlegen, ohne Sprecher zu raten.** `studio/speaker.py` lässt Untertitel weg, wenn Spur 2–8 nicht bestätigt ist (`H3`). Der Mischtest in `docs/OPERATIONS.md` spricht dagegen, Parakeet die Rolle zuweisen zu lassen. Sinnvoller nächster Schritt: im Editor eine klare Wahl „keine Untertitel“ oder „eingebrannte Plattform-Untertitel als unsicher kennzeichnen“, weiterhin ohne Zitat im Hook. Eine echte Trennung braucht eine gelieferte Mikrofonspur.
+  - Aufwand: mittel
+  - Kosten: keine, solange kein zusätzlicher Diarisierungsdienst dazukommt
+  - Server: nein
+
+- [ ] **Live-Transkript im Gaming-Pfad nur für Trigger behalten.** Heute wirft `_transcribe_step` das Audio weg, damit Spielton nicht als Streamer-Text gilt. Dadurch sterben auch „clip that“ und die Trigger-Wörter (`H3`). Ein schmaler Weg: Trigger-Wörter lokal erkennen und einen Kandidaten öffnen, die Wörter aber nicht als Untertitel und nicht als Zitat speichern.
+  - Aufwand: mittel
+  - Kosten: etwas CPU auf dem einen ASR-Thread. Kein neuer Dienst
+  - Server: nein. Auf 4 GB gegen die bestehende eine Modellkopie prüfen
+
+- [ ] **Qualitätsstufe, wenn die CPU Luft hat.** Heute immer `veryfast`, CRF 21, ein Lautheitsdurchgang, im Hetzner-Profil 24 fps (`M6`). Erst messen (`tests/benchmark_small.py` auf einer Kopie der Server-Limits), dann höchstens das Preset oder einen zweiten Lautheitsdurchgang anbieten, wenn `load.busy()` falsch ist. Die 24 fps auf dem kleinen Server nicht nebenbei anheben.
+  - Aufwand: mittel
+  - Kosten: keine
+  - Server: nein für den Versuch mit synthetischem Material. Eine andere fps- oder Preset-Vorgabe im Compose braucht Freigabe
+
+- [ ] **Review-Schlange im Dashboard enger an den Betrieb legen.** Kandidaten, Ablehnungsgrund, 429-Wartezeit und Buffer-Status gibt es schon (`docs/OPERATIONS.md`). Als Nächstes eine einzige Liste „wartet auf dich“: zurückgehaltene Entwürfe, fehlgeschlagene Schritte mit **Retry**, volle Platte. Weiter kein Autopost.
+  - Aufwand: mittel (`web/index.html`, vorhandene API)
+  - Kosten: keine
+  - Server: nein
+
+## Größer, erst nach den kurzen Schritten
+
+- [ ] **Chat jenseits von Twitch.** YouTube und Kick liefern heute nur Bild und Lautstärke. Ein Chat-Signal dort wäre der größte Zuwachs nach #9 und der Zuschauerzahl. Twitch-Helix oder ein YouTube-Live-Chat braucht eine Entwickler-Anmeldung beim jeweiligen Anbieter, Kick oft eine instabile inoffizielle Quelle. Nichts davon in diesem Schritt anlegen.
+  - Aufwand: groß
+  - Kosten: in der Regel keine Nutzungsgebühr, aber ein Entwicklerkonto und laufende Pflege, wenn die inoffizielle Quelle kippt
+  - Server: nein bis zum Ausrollen
+
+- [ ] **Bildprüfung öfter, innerhalb des vorhandenen Kontingents.** #9 ist der erste Schritt. Danach erst entscheiden, ob mehr JPEG-Streifen pro Stunde den Key rechtfertigen. Kein zweites Vision-Abo parallel aufmachen. Spielzustand (Killfeed, Minimap, Mission) ist ein eigenes Modell und hier kein nächster Schritt.
+  - Aufwand: groß
+  - Kosten: mehr Verbrauch des vorhandenen Keys. Ein neues Vision-Abo nur nach separater Freigabe
+  - Server: nein
+
+- [ ] **Mehr als eine Aufnahme nur mit einer größeren Maschine.** `PEAKCUT_MAX_LIVE` anzuheben, ohne CPU, RAM und Platte zu ändern, füllt die 4 GB und die 80 GB (`H2`). Vorher ein neues Profil: Kerne, RAM, Platte, und wie viele Plätze der Score dann wirklich startet. Das ist eine Bestellung und eine Compose-Änderung.
+  - Aufwand: groß
+  - Kosten: größere Maschine oder zusätzlicher Rechner. Die optionale GPU in `deploy/gpu/` ist nur für Sprache, nicht fürs Encoding
+  - Server: ja. Ohne Freigabe nicht anfassen
+
+- [ ] **Hardware-Encoding nur zusammen mit der größeren Maschine.** NVENC und VAAPI kommen im Code nicht vor. QSV ist abgeschaltet, solange `PEAKCUT_LOW_RESOURCE` an ist. Auf dem aktuellen Hetzner-Profil gibt es keine GPU. Ein Encoder-Pfad lohnt erst, wenn die Maschine einen hat.
+  - Aufwand: groß
+  - Kosten: GPU-Maschine
+  - Server: ja
+
+- [ ] **Veröffentlichen bleibt aus, bis ein eigener Modus drei Dinge hat:** ein Opt-in pro Clip, eine festgehaltene Rechte-Entscheidung und ein Protokoll, wer wann wohin geschickt hat. `GAMING.md` beschreibt diesen Modus als Zukunft. Watchlist-Clips bleiben Buffer-Entwürfe. Direkte YouTube-, Instagram- und TikTok-Posts bleiben im Hetzner-Profil aus (`PEAKCUT_DRAFT_ONLY`).
+  - Aufwand: groß
+  - Kosten: die Plattform-Apps aus `DEPLOY.md`, falls Direktpost irgendwann erlaubt wird. Jetzt nicht anlegen
+  - Server: ja, sobald ein öffentlicher Post das echte Konto trifft
+
+## Abnahme, bevor der nächste Stand auf den Server geht
+
+- [ ] **Ein erlaubter Kurztest, wie `docs/OPERATIONS.md` ihn beschreibt.** Ein Kanal, geschlossener Browser, Auflösung und Bitrate, zwei getrennte Ereignisse, ein Buffer-Entwurf und die Kontrolle, dass kein zweiter Entwurf entsteht, Discord nur in den vorgesehenen Kanal. CPU, RAM und freie SSD daneben notieren. Kein zweiter Kanal, bis dieser eine Durchlauf sitzt.
+  - Aufwand: mittel, Betrieb
+  - Kosten: der vorhandene KI-Key und der vorhandene Buffer-Kanal, wenn der Entwurf gewollt ist
+  - Server: ja. Nur nach Freigabe, mit Backup davor
+
+- [ ] **Backup-Weg aus `docs/OPERATIONS.md` einmal trocken lesen und die Volume-Namen gegen `docker compose ls` halten**, bevor irgendein Update auf dem Server läuft. Diese Roadmap ändert den Server nicht.
+  - Aufwand: klein
+  - Kosten: keine
+  - Server: nur lesen, und auch das erst nach Freigabe
+
+## Bewusst nicht als Nächstes
+
+- Autopost von Watchlist-Clips auf TikTok, YouTube oder Instagram.
+- Sprecher-Erkennung auf dem gemischten Spielton mit dem vorhandenen Parakeet.
+- 30 parallele Aufnahmen auf 2 vCPU und 4 GB.
+- Ein neuer Bezahldienst (zweiter KI-Anbieter, Hosting-Transkript, Publish-API), solange der vorhandene Key und Buffer-Entwürfe nicht an einem erlaubten Stream gemessen sind.
+- Den Produktionsserver aus einem Agenten-Lauf heraus aktualisieren.
