@@ -21,6 +21,8 @@ services:
     memswap_limit: 2816m
     environment:
       PEAKCUT_ACCOUNTS: "1"
+      # Update check and the dashboard's GitHub button. One name for both.
+      PEAKCUT_REPO: "drerie222/peakcut"
       PEAKCUT_ALLOW_SIGNUP: "0"
       PEAKCUT_DRAFT_ONLY: "1"
       PEAKCUT_LOW_RESOURCE: "1"

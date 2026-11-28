@@ -13,6 +13,25 @@ def check(n, got, want=True):
     ok = want(got) if callable(want) else got == want
     print(("PASS " if ok else "FAIL ") + n + ("" if ok else f"   got {got!r}")); ok or fails.append(n)
 
+# ---- one setting names the repository for the update check and the dashboard button
+check("with no setting, this fork is used", config.github_repo({}), "drerie222/peakcut")
+check("the star button uses that same fork", config.repo_url({}), "https://github.com/drerie222/peakcut")
+check("PEAKCUT_REPO accepts owner/name", config.github_repo({"PEAKCUT_REPO": "example/mine"}), "example/mine")
+check("PEAKCUT_REPO accepts a GitHub page address", config.github_repo({"PEAKCUT_REPO": "https://github.com/example/mine.git"}), "example/mine")
+check("a longer GitHub address still means the repository", config.github_repo({"PEAKCUT_REPO": "https://github.com/example/mine/commits/main"}), "example/mine")
+check("the button follows PEAKCUT_REPO", config.repo_url({"PEAKCUT_REPO": "example/mine"}), "https://github.com/example/mine")
+check("PEAKCUT_REPO wins over the older names", config.github_repo({
+    "PEAKCUT_REPO": "drerie222/peakcut", "PEAKCUT_UPDATE_REPO": "haziqahmedqasmi/peakcut",
+    "PEAKCUT_REPO_URL": "https://github.com/haziqahmedqasmi/peakcut"}), "drerie222/peakcut")
+check("the older update setting still names the repository", config.github_repo({"PEAKCUT_UPDATE_REPO": "example/other"}), "example/other")
+check("an older button address is kept when PEAKCUT_REPO is unset", config.repo_url({"PEAKCUT_REPO_URL": "https://example.com/peakcut"}), "https://example.com/peakcut")
+check("that older button address also names the update check", config.github_repo({"PEAKCUT_REPO_URL": "https://github.com/example/mine"}), "example/mine")
+check("a button that is not on GitHub leaves the update check on this fork", config.github_repo({"PEAKCUT_REPO_URL": "https://example.com/peakcut"}), "drerie222/peakcut")
+check("a repository that is not owner/name is not asked", updates.updates_on({"PEAKCUT_REPO": "not a repo"}), False)
+check("the check can be turned off", updates.updates_on({"PEAKCUT_UPDATE_CHECK": "0"}), False)
+check("this fork is asked by default", updates.updates_on({}), True)
+check("the running copy uses one repository for the check and the button", (updates.REPO, config.REPO_URL), (config.REPO, config.repo_url()))
+
 # ---- which version is running: straight from .git, in each of the ways git keeps it
 real_root = config.ROOT
 fake = Path(tempfile.mkdtemp(prefix="pc-git-"))
@@ -93,11 +112,48 @@ def boom(*a, **k):
 updates.httpx.get = boom
 check("offline for a moment: the notice stays, no error", updates.check(force=True), shown)
 
+updates._state.update(checked=0.0, result=None, seen="", notes=None)
+check("offline on the first look: nothing to show, and no error", updates.check(force=True), None)
+updates.httpx.get = fake_get
+gh.update(refs_code=200, top="", compare=None)
+check("no commits on this branch yet: no notice, no error", updates.check(force=True), None)
+
+def html_get(url, timeout=None, headers=None, params=None):
+    return R(200, content=b"<html>no releases</html>")
+updates.httpx.get = html_get
+check("a page instead of git data, such as a repo with nothing published: no notice, no error", updates.check(force=True), None)
+
+class BadJson:
+    status_code, content = 200, b"not-json"
+    def json(self):
+        raise ValueError("not json")
+def compare_down(url, timeout=None, headers=None, params=None):
+    if url.endswith("/info/refs"):
+        return R(200, content=refs(NEWER))
+    return BadJson()
+updates.httpx.get = compare_down
+updates._state["notes"] = None
+got = updates.check(force=True)
+check("a compare answer that is not JSON still shows a notice, with no error", (got["latest"], got["behind"], got["notes"]), ("1111111", None, []))
+
+def compare_404(url, timeout=None, headers=None, params=None):
+    if url.endswith("/info/refs"):
+        return R(200, content=refs(NEWER))
+    return R(404, {"message": "Not Found"})
+updates.httpx.get = compare_404
+updates._state["notes"] = None
+got = updates.check(force=True)
+check("no release or compare result: the notice stays quiet about the list, and does not crash", (got["latest"], got["behind"], got["notes"]), ("1111111", None, []))
+
 # ---- only the owner is told
 updates.httpx.get = fake_get
+gh.update(refs_code=200, top=NEWER, compare=two)
+updates._state.update(notes=None, seen="")
+check("the notice is back after the failure cases", updates.check(force=True)["behind"], 2)
 c = TestClient(server.app, base_url="http://127.0.0.1:8765")
 st = c.get("/api/status").json()
 check("the owner's dashboard gets the notice", (st["update"] or {}).get("behind"), 2)
+check("the star button points at the same repository the check asked", st["links"]["repo"], f"https://github.com/{updates.REPO}")
 updates.ON = False
 check("PEAKCUT_UPDATE_CHECK=0: never asks, never tells", (updates.check(force=True), c.get("/api/status").json()["update"]), (None, None))
 

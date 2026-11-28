@@ -55,8 +55,10 @@ The chat reader now keeps the names as well as the count
 (`studio/live.py`, `_chat`), and the two places that ask "did the chat react?"
 use people instead of messages:
 
-- the spike watcher (`_chat_spike`): a message jump now has to be backed by more
-  different people than usual, or it is not a spike;
+- the spike watcher (`_watch_spikes`): when the names can be read, the jump is
+  counted in different people, so one person repeating an emote is not a crowd.
+  How big that jump has to be is the creator's "jump that starts a check"
+  percentage (60, the usual setting, means 60% above the last few minutes);
 - the reaction judge (`judge_signals`): it is shown how many *people* were
   talking in each slice, so a bot storm does not look like a crowd.
 
@@ -154,9 +156,11 @@ thread, so while a model is thinking the speech is still being written and
 
 ## The tests
 
-`tests/test_games.py` (17 checks) covers the game reading, the tags, and that
+`tests/test_games.py` covers the game reading, the tags, and that
 the game's tags are added to a post without losing the AI's own. It is in their
-suite as *"knowing which game a stream is"*.
+suite as *"knowing which game a stream is"*. The jump percentage and the
+people-counted chat spike are *"a jump in loudness or chat"* (`tests/test_spikes.py`).
+The suite prints how many checks passed, so this page does not keep a number.
 
 ## Gaming watchlist
 

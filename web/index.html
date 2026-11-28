@@ -1898,7 +1898,8 @@ function drawCreatorForm() {
     <div class="card"><h2>How the AI decides</h2><p class="help">Two separate AI checks. The words judge reads only what was said. The reaction judge sees only how loud the streamer got and how busy chat was, never the words.</p>
       <div class="fields">
         <label class="f">Check the live stream every<select data-k="ai_every_min">${opts({1:"1 minute", 2:"2 minutes", 3:"3 minutes", 5:"5 minutes", 10:"10 minutes"}, c.ai_every_min || 3)}</select><small class="sub" id="costhint" style="font-weight:400">${costHint(c.ai_every_min)}</small></label>
-        <p class="help span" style="margin:0">On top of that, the AI always looks straight away when the stream suddenly gets louder or chat gets busier, and when someone says "clip" or "clip it".</p>
+        <p class="help span" style="margin:0">On top of that, the AI always looks straight away when loudness or chat jumps by the percentage below, and when someone says "clip" or "clip it".</p>
+        <label class="f">Jump that starts a check (%)<input data-k="auto_jump_pct" type="number" min="20" max="300" value="${c.auto_jump_pct ?? 60}"><small class="sub" style="font-weight:400">How much louder, or how much busier the chat, than the last few minutes. 60 is the usual setting.</small></label>
         <label class="f">Most live clips per hour<input data-k="live_per_hour" type="number" min="1" max="60" value="${c.live_per_hour}"></label>
         <label class="f">Make a clip when<select data-k="decide_mode">${opts({both:"Both judges say yes", either:"Both say yes, or the words judge is very sure (90+)"}, c.decide_mode)}</select></label>
         <label class="f">Words judge must score at least<input data-k="min_score" type="number" min="0" max="100" value="${c.min_score}"></label>
