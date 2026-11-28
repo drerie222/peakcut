@@ -394,6 +394,22 @@ class Session:
                 threading.Thread(target=self._force_stop, args=(proc,), daemon=True).start()
         jobs.save(self.job)
 
+    def _disk_should_stop(self):
+        """Stop cleanly when the disk stays full after one cleanup. Recording does not crash."""
+        if not load.render_disk_full():
+            self._disk_swept = False
+            return False
+        if not getattr(self, "_disk_swept", False):
+            self._disk_swept = True
+            from . import storage
+            storage.sweep(reason="disk")
+            load.refresh_disk()
+        if load.render_disk_full():
+            self.stop("Recording stopped because disk space is low")
+            return True
+        self._disk_swept = False
+        return False
+
     @staticmethod
     def _force_stop(proc):
         try:
@@ -472,8 +488,7 @@ class Session:
                     self.samples += len(data) // 2
                     self.db.append(level)
                     overloaded = len(self.pending) > SR * 2 * config.LIVE_AUDIO_BACKLOG
-                if load.render_disk_full():
-                    self.stop("Recording stopped because disk space is low")
+                if self._disk_should_stop():
                     break
                 if overloaded:
                     self.job["error"] = "Recording paused because transcription fell behind."
@@ -854,7 +869,9 @@ class Session:
         with self.lock:
             self.job["clips"].append(c)
         jobs.save(self.job)
-        jobs.submit_live(lambda: self._render(c))
+        if not jobs.enqueue_recording_render(lambda: self._render(c)):
+            c.update(status="error", error="The render queue is full, so this moment was skipped. Recording continues.")
+            jobs.save(self.job)
 
     def _render(self, clip):
         """Runs on the render worker: copy the needed buffer pieces, then make the clip."""
@@ -977,8 +994,8 @@ class Session:
             busy = False
             try:
                 if not self.user_stopped and not self.ended:      # a recording cannot run for ever
-                    if load.render_disk_full():
-                        self.stop("Recording stopped because disk space is low")
+                    if self._disk_should_stop():
+                        pass
                     elif time.time() - self.started_at > config.MAX_LIVE_HOURS * 3600:
                         self.stop(f"Stopped after {config.MAX_LIVE_HOURS:g} hours, the longest one recording can run")
                 self._scan_segments()
@@ -1097,6 +1114,22 @@ def recover(job):
     jobs.submit_live(cleanup)
 
 
+def recording_blocked_reason():
+    """Why a new recording should wait, or "" when it may start.
+
+    A full disk gets one cleanup first. If it is still full, nothing new starts.
+    When space is only tight, the recording already running keeps going and a second one waits."""
+    if load.render_disk_full():
+        from . import storage
+        storage.sweep(reason="disk")
+        load.refresh_disk()
+        if load.render_disk_full():
+            return "There is not enough disk space to start recording."
+    if load.disk_tight() and recording_count() >= 1:
+        return "Disk space is low, so PeakCut is recording only one stream until there is more room."
+    return ""
+
+
 def start_session(creator: dict, url=None, *, watch=None, watch_limit=None) -> dict:
     with _start_lock:
         return _start_session(creator, url, watch, watch_limit)
@@ -1124,8 +1157,9 @@ def _start_session(creator, url, watch, watch_limit):
     ceiling = config.MAX_LIVE_TOTAL if watch_limit is None else min(watch_limit, config.MAX_LIVE_TOTAL)
     if recording_count() >= ceiling or (recording_count() and load.busy()):
         raise ValueError("PeakCut is recording as many streams as it can right now. Try again in a little while.")
-    if load.render_disk_full():
-        raise ValueError("There is not enough disk space to start recording.")
+    blocked = recording_blocked_reason()
+    if blocked:
+        raise ValueError(blocked)
     if config.LOW_RESOURCE and load.memory_low():
         raise ValueError("There is not enough free memory to start recording yet.")
     from . import tools

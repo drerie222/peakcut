@@ -1344,7 +1344,8 @@ function drawShell() {  const nav = (v, icon, label, extra = "") => `<button cla
   const toolBar = S.status.no_ffmpeg ? `<div class="vb" role="alert">${ic("warn")}<span><b>PeakCut can't make clips yet: ffmpeg isn't installed on this computer.</b> Open a terminal, run <code>winget install Gyan.FFmpeg</code> (Mac: <code>brew install ffmpeg</code>, Linux: <code>sudo apt install ffmpeg</code>), then close PeakCut and start it again.</span></div>` : "";
   const aiBar = !toolBar && S.status.ai?.problem && me?.is_admin && S.view !== "settings" ? `<div class="vb" role="status">${ic("warn")}<span><b>The AI isn't answering.</b> ${esc(S.status.ai.problem)} Until then, clips are picked by loudness.</span><button class="btn sm primary" data-act="go" data-v="settings" data-tab="ai">Open AI settings</button></div>` : "";
   const diskBar = !toolBar && S.status.disk_full && S.view !== "settings" ? `<div class="vb" role="alert">${ic("warn")}<span><b>The drive PeakCut saves to is almost full, so it can't take new videos.</b> Free up space on it, or move PeakCut's folder to a bigger drive.</span>${me?.is_admin ? `<button class="btn sm primary" data-act="go" data-v="settings" data-tab="storage">Open Storage</button>` : ""}</div>` : "";
-  put($("#vbanner"), toolBar ? toolBar : diskBar ? diskBar : aiBar ? aiBar : upBar ? upBar : me && me.verified === false ? `<div class="vb" role="status">${ic("warn")}<span>Confirm your email to start clipping. We sent a link to <b>${esc(me.email)}</b>.</span><button class="btn sm" data-act="resendverify">Send a new link</button></div>`
+  const tightBar = !toolBar && !diskBar && S.status.disk_tight && S.view !== "settings" ? `<div class="vb" role="status">${ic("warn")}<span><b>Disk space is low.</b> PeakCut keeps the recording it already has and waits to start another until there is more room.</span>${me?.is_admin ? `<button class="btn sm" data-act="go" data-v="settings" data-tab="storage">Open Storage</button>` : ""}</div>` : "";
+  put($("#vbanner"), toolBar ? toolBar : diskBar ? diskBar : tightBar ? tightBar : aiBar ? aiBar : upBar ? upBar : me && me.verified === false ? `<div class="vb" role="status">${ic("warn")}<span>Confirm your email to start clipping. We sent a link to <b>${esc(me.email)}</b>.</span><button class="btn sm" data-act="resendverify">Send a new link</button></div>`
     : kk && kk.ready === false && S.view !== "usage" ? `<div class="vb" role="status">${ic("bolt")}<span>${me?.is_admin ? "Add your AI key to let the AI pick clips and write titles. Until then, clips are picked by loudness." : "The AI isn't set up on this server yet, so clips are picked by loudness."}</span>${me?.is_admin && S.view !== "settings" ? `<button class="btn sm primary" data-act="go" data-v="settings" data-tab="ai">${ic("plus")}Add AI key</button>` : ""}</div>` : "");
   put($("#tpic"), pic); $("#tpic").classList.toggle("live", !!(c && (c.live_job || liveOn(c).length)));
   put($("#utabs"), tabs); moveInd(); $(".topbar").classList.toggle("tabbed", !!tabs);
@@ -1728,7 +1729,8 @@ function postPills(c) {
 }
 function clipHtml(j, c) {
   const m = `/media/${j.id}/`, a = `data-j="${j.id}" data-c="${esc(c.id)}"`;
-  const body = c.status === "done" ? `<img src="${m}${esc(c.cover)}?v=${c.version}" alt="" loading="lazy"><span class="veil"><span>${ic("play")}</span></span>`
+  const body = c.outputs_expired ? `<span class="making" style="animation:none">Removed to free disk space.</span>`
+    : c.status === "done" ? `<img src="${m}${esc(c.cover)}?v=${c.version}" alt="" loading="lazy"><span class="veil"><span>${ic("play")}</span></span>`
     : c.status === "error" ? `<span class="making" style="animation:none;color:var(--bad);background:var(--bad-soft)">Could not make this clip. Open it to try again.</span>`
     : `<span class="making">${c.status === "rendering" ? "Making this clip…" : "Waiting its turn…"}</span>`;
   const key = `c:${j.id}:${c.id}`, busyClip = c.status === "queued" || c.status === "rendering";
@@ -1741,7 +1743,7 @@ function clipHtml(j, c) {
       ${postPills(c) ? `<div class="row" style="gap:4px">${postPills(c)}</div>` : ""}
       <div class="clip-foot">
         ${busyClip ? "" : `<label class="selck" title="Select this clip"><input type="checkbox" data-sel="${key}" ${sel().has(key) ? "checked" : ""} aria-label="Select this clip"></label>`}
-        ${c.status === "done" ? `<a class="btn sm icon ghost" href="${m}${esc(c.file)}?download=1" title="Download" aria-label="Download">${ic("down")}</a>` : ""}
+        ${c.status === "done" && !c.outputs_expired ? `<a class="btn sm icon ghost" href="${m}${esc(c.file)}?download=1" title="Download" aria-label="Download">${ic("down")}</a>` : ""}
         <button class="btn sm icon ghost" data-act="copy" ${a} title="Copy post text" aria-label="Copy post text">${ic("copy")}</button>
         ${busyClip ? "" : `<button class="btn sm icon ghost" data-act="delclip" ${a} title="Delete this clip" aria-label="Delete this clip">${ic("trash")}</button>`}
         <span class="grow"></span>
@@ -2124,6 +2126,11 @@ async function drawSettings() {
           <div class="stor-path"><code>${esc(s.path)}</code>${s.local ? `<button class="btn" data-act="storopen">${ic("folder")}Open folder</button>` : ""}</div>
           <div class="stor-bar ${s.full ? "low" : ""}" role="img" aria-label="${Math.round(usedPct)}% of the drive is used"><i style="width:${usedPct}%"></i></div>
           <div class="stor-nums"><span>PeakCut uses <b>${gb(s.used_gb)}</b></span><span><b>${gb(s.free_gb)}</b> free of ${gb(s.total_gb)} on ${esc(s.drive)}</span></div>
+          ${(() => { const r = s.retention || {}, days = h => h ? `${Math.round(h / 24)} days` : "until you delete them";
+            const last = r.last;
+            return `<p class="help" style="margin-top:14px">Finished clips are kept for ${days(r.clip_hours)}. Clips that are still in review, approved or saved as a draft are kept for ${r.hold_hours ? days(r.hold_hours) : "as long as they need a person"}. Raw recordings are kept for ${days(r.raw_hours)}.${r.budget_gb ? ` PeakCut also stays under ${gb(r.budget_gb)} in this folder.` : ""}</p>
+            ${s.tight && !s.full ? `<p class="help">Disk space is low, so a second recording waits. The one already running continues.</p>` : ""}
+            ${last ? `<p class="sub">${esc(last.note)} ${last.at ? "Last check " + new Date(last.at * 1000).toLocaleString() + "." : ""}</p>` : `<p class="sub">Nothing has been cleaned up yet.</p>`}`; })()}
           ${s.fixed ? `<p class="sub" style="margin-top:16px">This folder is set with PEAKCUT_DATA in the .env file. Change it there, or remove that line to choose it here.</p>`
             : S.storOpen ? `<div class="stor-change"><label class="f">New folder<span class="with"><input id="stor_new" placeholder="For example D:\\PeakCut" spellcheck="false" value="${esc(S.storNew || "")}">${s.local ? `<button class="btn" type="button" data-act="storpick">Browse</button>` : ""}</span></label>
                 <label class="ck"><input type="checkbox" id="stor_move" checked>Move everything that is in the current folder there too</label>
@@ -2217,7 +2224,8 @@ function drawClipDlg(full) {
   const j = jobOf(D.jid), c = j?.clips.find(x => x.id === D.cid), dlg = $("#clipdlg");
   if (!c) { if (dlg.open) dlg.close(); return; }
   const m = `/media/${j.id}/`, sig = c.status + c.version;
-  const stage = c.status === "done" ? `<video src="${m}${esc(c.file)}?v=${c.version}" poster="${m}${esc(c.cover)}?v=${c.version}" controls autoplay playsinline></video>`
+  const stage = c.outputs_expired ? `<div class="err" style="padding:20px;text-align:center">This clip was removed to free disk space.</div>`
+    : c.status === "done" ? `<video src="${m}${esc(c.file)}?v=${c.version}" poster="${m}${esc(c.cover)}?v=${c.version}" controls autoplay playsinline></video>`
     : c.status === "error" ? `<div class="err" style="padding:20px;text-align:center">${esc(c.error || "Could not make this clip.")}</div>`
     : `<span class="making">${c.status === "rendering" ? "Making this clip…" : "Waiting its turn…"}</span>`;
   if (full) {
@@ -2235,7 +2243,8 @@ function drawClipDlg(full) {
         <h3>Post text</h3>
         <label class="f">Title<input data-f="title" value="${esc(c.title)}"></label>
         <label class="f">Description<textarea data-f="description" rows="2">${esc(c.description)}</textarea></label>
-        ${c.raw_expired ? '<p class="help">The raw recording has expired. The finished clip is still available.</p>'
+        ${c.outputs_expired ? '<p class="help">This clip was removed to free disk space. The recording it came from is gone too.</p>'
+          : c.raw_expired ? '<p class="help">The raw recording has expired. The finished clip is still available.</p>'
           : `<button class="btn" data-act="remake">${ic("scissors")}Save and re-make clip</button>`}
         <div id="clip-quality"></div>
         <h3>${S.status.draft_only ? "Review and export" : "Post it"}</h3>
@@ -2245,7 +2254,7 @@ function drawClipDlg(full) {
           : `<p class="help">No accounts connected yet. Connect one in Settings.</p>`}
         ${S.status.buffer_drafts ? `<div id="buffer-draft"></div>` : ""}
         <div class="row" style="margin-top:auto;padding-top:8px;border-top:1px solid var(--line)">
-          ${c.status === "done" ? `<a class="btn" href="${m}${esc(c.file)}?download=1">${ic("down")}Download</a>` : ""}
+          ${c.status === "done" && !c.outputs_expired ? `<a class="btn" href="${m}${esc(c.file)}?download=1">${ic("down")}Download</a>` : ""}
           <button class="btn" data-act="copy" data-j="${j.id}" data-c="${esc(c.id)}">${ic("copy")}Copy post text</button></div>
       </div></div>`;
   } else if (D.sig !== sig) $("#stage").innerHTML = stage;
@@ -2305,6 +2314,7 @@ function drawWatchlist() {
         <td data-l="Stream"><span>${esc(active)} · ${esc(s.platform || Object.keys(c.channels)[0] || "No channel")}</span>
         ${c.auto_watch && s.title ? `<span class="sub">${esc(s.title)}</span>` : ""}
         ${c.auto_watch && s.category ? `<span class="sub">${esc(s.category)}</span>` : ""}
+        ${c.auto_watch && s.viewers != null ? `<span class="sub">${Number(s.viewers).toLocaleString()} watching</span>` : ""}
         ${record ? `<span class="sub">${fmt(record.duration || 0)} recorded${recording?.height ? " · " + recording.width + "×" + recording.height + " · " + (recording.fps || "?") + " fps" : ""}</span>
           ${recording?.audio_codec ? `<span class="sub">${esc(recording.audio_codec)} · ${recording.audio_hz || "?"} Hz${recording.bitrate ? " · " + (recording.bitrate / 1000000).toFixed(1) + " Mbps" : ""}</span>` : ""}` : ""}
         ${decision ? `<span>${esc(decision.reason)}</span>${decision.factors ? `<details><summary>Selection · ${decision.points} points</summary>
@@ -2312,6 +2322,7 @@ function drawWatchlist() {
           </details>` : ""}` : ""}</td>
         <td data-l="Highlights and clips"><span>${clips.filter(k => k.score > 0).length} highlights · ${done} ready · ${processing} processing</span>
         ${drafts || exports || sent || held ? `<span class="sub">${drafts} Buffer drafts · ${exports} waiting · ${held} held · ${sent} sent</span>` : ""}
+        ${clips.some(k => k.outputs_expired) ? `<span class="sub">${clips.filter(k => k.outputs_expired).length} removed to free disk space</span>` : ""}
         ${record ? `<span class="sub">${phases.visual_checks || 0} visual checks · ${phases.transcribe_seconds || 0} s speech · ${phases.visual_seconds || 0} s review · ${phases.render_seconds || 0} s render · ${phases.export_seconds || 0} s export</span>
           ${(phases.quiet_reviews || phases.quiet_skipped_static || phases.quiet_skipped_budget) ? `<span class="sub">${phases.quiet_reviews || 0} quiet reviews · ${phases.quiet_skipped_static || 0} still pictures skipped · ${phases.quiet_skipped_budget || 0} skipped at the quiet-review limit</span>` : ""}
           ${phases.candidate_overload || phases.candidate_missing_media ? `<span class="sub">${phases.candidate_overload || 0} missed at capacity · ${phases.candidate_missing_media || 0} missing source footage</span>` : ""}` : ""}

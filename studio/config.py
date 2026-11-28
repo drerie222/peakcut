@@ -245,9 +245,33 @@ JOB_WORKERS = int(env("PEAKCUT_JOB_WORKERS") or (1 if LOW_RESOURCE else max(2, o
 MAX_ACTIVE_JOBS_PER_USER = int(_limit("PEAKCUT_MAX_JOBS_PER_USER", "5"))    # videos sent and worked on at once
 MAX_QUEUED_VIDEOS = max(1, int(env("PEAKCUT_MAX_QUEUED_VIDEOS", "8")))
 MAX_QUEUED_RENDERS = max(1, int(env("PEAKCUT_MAX_QUEUED_RENDERS", "4")))
-MAX_LIVE_TOTAL = int(env("PEAKCUT_MAX_LIVE") or ("1" if LOW_RESOURCE else "3"))
+# Two recordings fit the small server: stream copy is cheap, and rendering stays on one worker.
+# A larger machine keeps the previous ceiling of three unless PEAKCUT_MAX_LIVE is set.
+MAX_LIVE_TOTAL = int(env("PEAKCUT_MAX_LIVE") or ("2" if LOW_RESOURCE else "3"))
 LIVE_AUDIO_BACKLOG = max(30, int(env("PEAKCUT_LIVE_AUDIO_BACKLOG_SEC", "120")))
-RAW_RETENTION_HOURS = max(0., float(env("PEAKCUT_RAW_RETENTION_HOURS", "0")))
+
+
+def _profile_number(name, low, high="0"):
+    """A limit that is on for the small-server profile unless the environment sets it.
+
+    An empty value uses `low` when PEAKCUT_LOW_RESOURCE is on, and `high` otherwise.
+    Zero always means "do not apply this limit"."""
+    raw = env(name)
+    if not raw:
+        raw = low if LOW_RESOURCE else high
+    return max(0.0, float(raw))
+
+
+# Raw live files, finished clips, and clips a person still has to deal with.
+# On the small profile: 7 days of raw video, 14 days for an ordinary finished clip,
+# 30 days when it is still in review, approved or sitting as a draft.
+RAW_RETENTION_HOURS = _profile_number("PEAKCUT_RAW_RETENTION_HOURS", "168")
+CLIP_RETENTION_HOURS = _profile_number("PEAKCUT_CLIP_RETENTION_HOURS", "336")
+CLIP_HOLD_HOURS = _profile_number("PEAKCUT_CLIP_HOLD_HOURS", "720")
+if CLIP_HOLD_HOURS and CLIP_RETENTION_HOURS and CLIP_HOLD_HOURS < CLIP_RETENTION_HOURS:
+    CLIP_HOLD_HOURS = CLIP_RETENTION_HOURS
+# PeakCut's own folder. 40 GB leaves room for the system, the database and the free-space reserve on an 80 GB disk.
+STORAGE_BUDGET_GB = _profile_number("PEAKCUT_STORAGE_BUDGET_GB", "40")
 WATCH_PROBE_GAP = max(0., float(env("PEAKCUT_WATCH_PROBE_GAP_SEC", "2")))
 WATCH_MIN_SEC = max(0, int(env("PEAKCUT_WATCH_MIN_MINUTES", "20"))) * 60
 WATCH_MAX_SEC = max(WATCH_MIN_SEC, max(1, int(env("PEAKCUT_WATCH_MAX_MINUTES", "60"))) * 60)
