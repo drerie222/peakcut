@@ -318,9 +318,13 @@ def _finish(path: str | Path, found: dict, w: int, h: int, still: np.ndarray) ->
 def _frame_jpeg(path: str | Path, width: int = 768, at=None) -> bytes:
     """One frame of the stream, small, as a JPEG: what a model is shown."""
     try:
+        moment = _duration(path) / 2.0 if at is None else at
+        seek = ["-ss", f"{max(0.0, moment):.1f}"]
+        # A short .ts piece is often one group of pictures. Seeking before the file can jump past it.
+        accurate = at is not None and Path(path).suffix.lower() == ".ts"
         return subprocess.run(
-            ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, _duration(path) / 2.0 if at is None else at):.1f}",
-             *load.ffmpeg_threads(), "-i", str(path), "-filter_threads", "1", "-threads", "1",
+            ["ffmpeg", "-v", "error", *( [] if accurate else seek), *load.ffmpeg_threads(), "-i", str(path),
+             *(seek if accurate else []), "-filter_threads", "1", "-threads", "1",
              "-frames:v", "1", "-vf", f"scale={width}:-2", "-pix_fmt", "yuvj420p", "-q:v", "4",
              "-f", "image2pipe", "-vcodec", "mjpeg", "-"],
             capture_output=True, timeout=120 if at is None else 10).stdout or b""
@@ -328,29 +332,63 @@ def _frame_jpeg(path: str | Path, width: int = 768, at=None) -> bytes:
         return b""
 
 
-def frame_strip(segments, times):
-    """Combine a few frames from the rolling buffer for a single visual check."""
+def _frame_activity(frames) -> float:
+    """How much the picture changes from one sampled frame to the next, as mean luma difference.
+
+    A frozen screen, a menu or a black frame sits near zero. Ordinary play, even when it is quiet, moves."""
+    prev = None
+    changes = []
+    for im in frames:
+        gray = np.asarray(im.convert("L"), dtype=np.float32)
+        if prev is not None and prev.shape == gray.shape:
+            changes.append(float(np.abs(gray - prev).mean()))
+        prev = gray
+    return sum(changes) / len(changes) if changes else 0.0
+
+
+@load.serial_work
+def frame_sheet(segments, times):
+    """(jpeg, captured stream times, motion) for a strip of frames. Motion is zero when fewer than two decode."""
     from PIL import Image
 
-    frames = []
-    for t in sorted({round(t, 1) for t in times}):
+    frames, captured = [], []
+    for t in sorted({round(float(t), 1) for t in times}):
         part = next(((path, start) for path, start, end in segments if start <= t < end), None)
         if not part:
             continue
         raw = _frame_jpeg(part[0], width=480, at=t - part[1])
-        if raw:
+        if not raw:
+            continue
+        try:
             with Image.open(BytesIO(raw)) as im:
                 frames.append(im.convert("RGB"))
+        except OSError:
+            continue
+        captured.append(t)
     if len(frames) < 2:
-        return b""
+        for im in frames:
+            im.close()
+        return b"", [], 0.0
+    activity = _frame_activity(frames)
     sheet = Image.new("RGB", (480, sum(im.height for im in frames)))
     offset = 0
-    for im in frames:
-        sheet.paste(im, (0, offset))
-        offset += im.height
-    result = BytesIO()
-    sheet.save(result, format="JPEG", quality=80)
-    return result.getvalue()
+    try:
+        for im in frames:
+            sheet.paste(im, (0, offset))
+            offset += im.height
+        result = BytesIO()
+        sheet.save(result, format="JPEG", quality=80)
+        return result.getvalue(), captured, activity
+    finally:
+        sheet.close()
+        for im in frames:
+            im.close()
+
+
+def frame_strip(segments, times):
+    """Combine a few frames from the rolling buffer for a single visual check."""
+    jpeg, _, _ = frame_sheet(segments, times)
+    return jpeg
 
 
 def _asked(path: str | Path, ask):

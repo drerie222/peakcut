@@ -193,7 +193,9 @@ to 90 seconds. Gameplay captions require a verified, isolated streamer microphon
 quality check on the finished video. [Before-and-after examples and setup](docs/CLIP_QUALITY.md)
 
 Live access depends on each platform's public endpoints and yt-dlp support. Chat reactions are currently available
-on Twitch. Sampled frames may miss short action, and quiet events without a signal can be missed. The preset
+on Twitch. Gameplay recordings can also send a quiet stretch to the same vision model: a local check skips a
+still picture, and a moving one is reviewed at most six times an hour by default (`PEAKCUT_QUIET_REVIEWS_PER_HOUR`).
+Sampled frames can still miss short action between those windows. The preset
 keeps the requested YouTube platform for TGG, whose own YouTube channel is `@TGG_`.
 [TGG's channel reference](https://www.youtube.com/watch?v=e_rL3O60-k8)
 

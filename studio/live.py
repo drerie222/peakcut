@@ -170,6 +170,12 @@ class Session:
         self.last_spike = -999.0      # when the last jump was sent to the AI (stream seconds)
         self.base = {}                # running averages the jumps are measured against, shown on the card
         self.spikes = 0
+        self.last_quiet_scan = 0.0    # stream time of the last local look at a quiet stretch
+        self.last_quiet_sent = 0.0    # stream time of the last quiet stretch sent for a vision review
+        self.quiet_hold = None        # (start, end) of the latest moving quiet stretch not yet sent
+        self.quiet_busy = False
+        self.quiet_resume_wall = 0.0  # do not look again until this wall-clock time when the hourly cap is used up
+        self.quiet_budget_noted = False
         self.game = ""                # which game this stream is, when it can be told
         self.facecam_box = None       # where the webcam is, found once the first clip is made
         self.facecam_part = None     # a reconnect can change the overlay or the source resolution
@@ -230,6 +236,134 @@ class Session:
             except Exception:  # noqa: BLE001
                 pass
         return self.game
+
+    def _gaming_session(self):
+        """Quiet-scene reviews are for gameplay. A talk stream keeps the word-and-reaction judges."""
+        return bool(self._game() or self.settings.get("watchlist") or self.job.get("watch_broadcast"))
+
+    def _recorded_end(self):
+        with self.lock:
+            if not self.segments:
+                return 0.0
+            return min(self.samples / SR, self.segments[-1][2])
+
+    def _quiet_length(self):
+        return min(120.0, max(75.0, float(self.settings.get("max_len") or 60) + 15))
+
+    def _quiet_pending(self):
+        return any(c.get("quiet") and c.get("state") in ("waiting", "accepted") for c in self.job.get("candidates") or [])
+
+    def _spike_covers(self, start, end):
+        """A jump in this stretch is already handled by the loudness and chat path."""
+        if self.spike and start <= self.spike["t"] <= end:
+            return True
+        return start <= self.last_spike <= end
+
+    def _schedule_quiet(self, *, draining=False):
+        """Look at a quiet gaming stretch without stopping the recording."""
+        if self.quiet_busy or self.user_stopped:
+            return
+        if config.QUIET_REVIEWS_PER_HOUR <= 0 or not self._gaming_session() or not config.ai_ready():
+            return
+        if time.time() < self.quiet_resume_wall:
+            return
+        end = self._recorded_end()
+        if end < self._quiet_length() - 1:
+            return
+        gap = 20 if draining else min(90, config.QUIET_REVIEW_INTERVAL)
+        interval_due = self.quiet_hold and (not self.last_quiet_sent or end - self.last_quiet_sent >= config.QUIET_REVIEW_INTERVAL)
+        scan_due = not self.last_quiet_scan or end - self.last_quiet_scan >= gap
+        if not scan_due and not interval_due:
+            return
+
+        def work():
+            try:
+                self._consider_quiet(draining=draining)
+            except Exception as e:  # noqa: BLE001
+                self.job["ai"]["last_error"] = media_safe(e)
+            finally:
+                self.quiet_busy = False
+
+        self.quiet_busy = True
+        threading.Thread(target=ctx.bind(work), daemon=True, name="quiet_review").start()
+
+    def _consider_quiet(self, *, draining=False):
+        """Keep the latest moving quiet stretch and send it on the configured interval.
+
+        A still picture is skipped here, on this machine, and never calls the AI. When the hourly
+        cap is used up the stretch is dropped immediately. Nothing waits around for the next hour."""
+        from . import candidates
+        if config.QUIET_REVIEWS_PER_HOUR <= 0 or self.user_stopped or not self._gaming_session():
+            return
+        if not config.ai_ready():
+            return
+        if time.time() < self.quiet_resume_wall:
+            return
+        if not candidates.quiet_room(self.job):
+            self._note_quiet_budget()
+            return
+        self.quiet_budget_noted = False
+        if self._quiet_pending():
+            return
+        end = self._recorded_end()
+        length = self._quiet_length()
+        start = end - length
+        with self.lock:
+            segments = list(self.segments)
+        if not segments or start < segments[0][1] - 0.5 or end - start < 45:
+            return
+        gap = 20 if draining else min(90, config.QUIET_REVIEW_INTERVAL)
+        scan_due = not self.last_quiet_scan or end - self.last_quiet_scan >= gap
+        if scan_due and not self._spike_covers(start, end):
+            self.last_quiet_scan = end
+            if load.busy():
+                return
+            jpeg, _, activity = facecam.frame_sheet(segments, candidates.sample_times(start, end))
+            stats = self.job.setdefault("pipeline", {})
+            if jpeg and activity >= candidates.QUIET_MOTION:
+                self.quiet_hold = (start, end)
+            elif not jpeg:
+                stats["quiet_unreadable"] = stats.get("quiet_unreadable", 0) + 1
+            else:
+                stats["quiet_skipped_static"] = stats.get("quiet_skipped_static", 0) + 1
+        elif scan_due:
+            self.last_quiet_scan = end
+        if not self.quiet_hold or self.user_stopped:
+            return
+        if self.last_quiet_sent and end - self.last_quiet_sent < config.QUIET_REVIEW_INTERVAL and not draining:
+            return
+        hold_start, hold_end = self.quiet_hold
+        if self._spike_covers(hold_start, hold_end):
+            self.quiet_hold = None
+            return
+        settings = dict(self.settings, layout=self._clip_layout())
+        peak = round((hold_start + hold_end) / 2, 2)
+        ok = candidates.enqueue(self.job, settings, segments, round(hold_start, 2), round(hold_end, 2),
+                                peak, "Quiet review", quiet=True)
+        self.quiet_hold = None
+        if ok:
+            self.last_quiet_sent = end
+            self._verdict({"t": round(end), "transcript": None, "reaction": None, "trigger": "Quiet review"},
+                          "Quiet stretch queued for a visual review")
+
+    def _quiet_status(self):
+        if not config.QUIET_REVIEWS_PER_HOUR or not self._gaming_session():
+            return None
+        from . import candidates
+        return {"used": len(candidates.quiet_recent(self.job)), "per_hour": config.QUIET_REVIEWS_PER_HOUR,
+                "interval": config.QUIET_REVIEW_INTERVAL}
+
+    def _note_quiet_budget(self):
+        from . import candidates
+        self.quiet_hold = None
+        self.quiet_resume_wall = candidates.quiet_resume_at(self.job) or time.time() + 60
+        if self.quiet_budget_noted:
+            return
+        self.quiet_budget_noted = True
+        stats = self.job.setdefault("pipeline", {})
+        stats["quiet_skipped_budget"] = stats.get("quiet_skipped_budget", 0) + 1
+        self._verdict({"t": round(self._recorded_end()), "transcript": None, "reaction": None, "trigger": "Quiet review"},
+                      "Skipped: the hourly quiet-review budget is used up")
 
     # ---------------------------------------------------------------- recording
     def start(self):
@@ -831,6 +965,7 @@ class Session:
                       "checks": self.checks, "skipped": self.skipped, "tokens": self.tokens, "words": len(self.words),
                       "rejected": self.rejected, "verdicts": list(reversed(self.verdicts)),
                       "every_min": int(self.settings.get("ai_every_min", 3)) or 3,
+                      "quiet": self._quiet_status(),
                       "auto": None,
                       "pending_clips": len(self.manual)})
         jobs.save(self.job)
@@ -884,6 +1019,8 @@ class Session:
                     self.spike = None
                 elif self.t_done - self.last_check >= interval or (self.ended and not busy and self.t_done > self.last_check):
                     self._ask_ai()
+                if not self.user_stopped:
+                    self._schedule_quiet(draining=self.ended and not busy)
                 self._publish()
             except Exception as e:  # noqa: BLE001
                 self.job["ai"]["last_error"] = str(e)[-200:]
@@ -891,8 +1028,8 @@ class Session:
             # clip, and cleanup() deletes the buffer that clip is cut from. That is true after a stop as
             # well as at the end of a stream, so both wait for it. Stopping is still instant on the page:
             # stop() has already written the status.
-            if ((self.user_stopped and not self.manual and not self.ai_busy)
-                    or (self.ended and not busy and not self.ai_busy
+            if ((self.user_stopped and not self.manual and not self.ai_busy and not self.quiet_busy)
+                    or (self.ended and not busy and not self.ai_busy and not self.quiet_busy
                         and len(self.pending) < SR * 2 and not self.manual)):
                 break
             if not busy:

@@ -1,6 +1,6 @@
 # PeakCut-Bestandsaufnahme
 
-Stand: 28. November 2026. Geprüft wurde `main` bei Commit `503c5f6` (*Merge pull request #8*, 19. November 2026). Pull Request #11 zieht die Stellen nach, die er ändert: Update-Prüfung, Sprung-Schwelle, den entfernten Chat-Wächter, die Testzahlen und den lokalen Lauf der Suite. Der übrige Text beschreibt weiter `503c5f6`. Diese Datei beschreibt keinen laufenden Produktionsserver: es wurde keine Verbindung zu Hetzner aufgebaut, kein echtes Secret benutzt und nichts veröffentlicht.
+Stand: 28. November 2026. Geprüft wurde `main` bei Commit `503c5f6` (*Merge pull request #8*, 19. November 2026). Pull Request #11 ist auf `main` (`d0a5884`): Update-Prüfung, Sprung-Schwelle, entfernter Chat-Wächter, Testzahlen. Die ruhigen Bildfenster und der Eintrag zu Pull Request #9 sind auf diesem Branch nachgezogen. Der übrige Text beschreibt weiter `503c5f6`. Diese Datei beschreibt keinen laufenden Produktionsserver: es wurde keine Verbindung zu Hetzner aufgebaut, kein echtes Secret benutzt und nichts veröffentlicht.
 
 Die jüngeren Betriebshandbücher in diesem Repo sind Deutsch (`HETZNER.md`, `docs/OPERATIONS.md`). README, `GAMING.md` und `DEPLOY.md` sind Englisch. Diese Bestandsaufnahme ist deshalb Deutsch.
 
@@ -8,7 +8,7 @@ Die jüngeren Betriebshandbücher in diesem Repo sind Deutsch (`HETZNER.md`, `do
 
 PeakCut ist ein funktionsfähiger, selbst gehosteter Clip-Studio mit Dashboard, Warteschlange, Sprache-zu-Text, Untertiteln und Posting-Anbindung. Der Fork hat daraus zusätzlich eine Gaming-Watchlist, Live-Aufnahme, Facecam-Erkennung, Discord-Webhooks, Buffer-Entwürfe und ein enges Ressourcenprofil für einen kleinen Hetzner-Server gemacht. Die automatisierten Tests dazu sind umfangreich und auf diesem Commit grün.
 
-Gegen das Ziel eines weitgehend autonomen Agenten für virale GTA-6-Clips fehlt der geschlossene Weg. Die Watchlist nimmt standardmäßig einen Stream auf, sucht Momente vor allem über Lautstärke und Twitch-Chat, lässt im Gaming-Pfad das Live-Transkript aus und liefert TikTok-Entwürfe zur manuellen Prüfung. Ruhige Spielmomente, YouTube- und Kick-Chat sowie eine Veröffentlichung ohne Menschen sind nicht umgesetzt. Ein offener Pull Request (#9) beginnt bei den ruhigen Momenten und ist nicht in `main`.
+Gegen das Ziel eines weitgehend autonomen Agenten für virale GTA-6-Clips fehlt der geschlossene Weg. Die Watchlist nimmt standardmäßig einen Stream auf, sucht Momente über Lautstärke, Twitch-Chat und, seit den ruhigen Bildfenstern, zusätzlich über höchstens sechs Bildaufrufe pro Streamstunde. Der Gaming-Pfad lässt das Live-Transkript aus und liefert TikTok-Entwürfe zur manuellen Prüfung. YouTube- und Kick-Chat sowie eine Veröffentlichung ohne Menschen sind nicht umgesetzt. Pull Request [#9](https://github.com/drerie222/peakcut/pull/9) hat die ruhigen Momente begonnen und ist nicht gemergt; dieser Stand ersetzt ihn.
 
 ## Herkunft und Umfang
 
@@ -38,7 +38,7 @@ Die Gaming-, Hetzner-, Buffer- und Discord-Arbeit liegt in den Fork-Commits ab d
 | Discord-Webhooks | Funktioniert, wenn konfiguriert | `studio/discord_clips.py`. Drei URLs: `DISCORD_CLIPS_WEBHOOK_URL`, `DISCORD_LIVE_WEBHOOK_URL`, `DISCORD_STATUS_WEBHOOK_URL`. Leer heißt aus. Versand im Hintergrund, ein Eintrag pro Clip, höchstens drei Versuche. Nur HTTPS auf `discord.com`. |
 | Buffer-Integration für TikTok-Entwürfe | Funktioniert bis zum Entwurf | `studio/buffer.py`, GraphQL an `api.buffer.com`, `saveToDraft: true`. Kein automatisches Veröffentlichen. Hetzner setzt `PEAKCUT_DRAFT_ONLY=1`. Watchlist-Clips laufen über `studio/watchlist.py` `export_round`, nach Qualitätsprüfung. Der Videolink ist öffentlich, solange der Entwurf diese Version meint (`/pub/buffer/`). |
 | Ressourcenprofil für den kleinen Server | Umgesetzt, auf der Zielhardware nicht nachgemessen | `studio/load.py` bremst bei CPU, freiem RAM und Platte. Hetzner-Limits: App 1,5 vCPU / 2816 MiB, DB 0,3 / 384 MiB, Caddy 0,15 / 96 MiB, 12 GB freie Reserve, Rohdateien 168 Stunden, Ausgabe 24 fps, ein ASR-Thread, ein Encoder-Thread. |
-| Umfangreiche Tests | Funktioniert | `tests/run.py`. Auf `503c5f6`: 28 Gruppen, 698 bestanden. Nach Pull Request #11, lokal: 29 Gruppen, 737 bestanden, 0 fehlgeschlagen. Details unten. |
+| Umfangreiche Tests | Funktioniert | `tests/run.py`. Auf `503c5f6`: 28 Gruppen, 698 bestanden. Nach #11: 29 Gruppen, 737. Mit den ruhigen Bildfenstern: 30 Gruppen, 765 bestanden, 0 fehlgeschlagen. Details unten. |
 
 ## Fokus
 
@@ -53,15 +53,16 @@ Heute gibt es keine eigene Viralitäts- oder Spielmodell-Bewertung. Die Signale 
 | YouTube- und Kick-Chat | Fehlt | — |
 | Zuschauerzahl | Wird bei Twitch, Kick und YouTube gelesen und danach verworfen. Sie geht nicht in `selection.score`. | `studio/profiles.py` `live_now`; `studio/watchlist.py` `_observation` speichert sie nicht |
 | Twitch-Clips, Marker, Helix | Fehlt | Manuell nur die Wörter „clip it/that“ und die Trigger-Wörter des Creators, und nur wenn ein Transkript entsteht |
-| KI-Score | Aktiv, wenn ein Key gesetzt ist. VOD: Fenster über das Transkript, Score 0–100. Live-Talk: zwei getrennte Richter (Wörter, dann Lautstärke/Chat). Gaming-Live: Bildstreifen nach einem Sprung, Schwelle `min_score` (Creator-Standard 80, Launch-Beispiel in `GAMING.md` 65). | `studio/brain.py`, `studio/candidates.py` |
-| Bild und Bewegung | Stichprobe, kein Dauerblick. Facecam einmal pro Video. Ad-Pausen über `studio/quality.py` `static_ranges`, nur wenn `PEAKCUT_SKIP_STATIC=1`. | `studio/facecam.py`, `studio/quality.py`, `studio/jobs.py` |
+| KI-Score | Aktiv, wenn ein Key gesetzt ist. VOD: Fenster über das Transkript, Score 0–100. Live-Talk: zwei getrennte Richter (Wörter, dann Lautstärke/Chat). Gaming-Live: Bildstreifen nach einem Sprung, und zusätzlich ruhige Fenster, Schwelle `min_score` (Creator-Standard 80, Launch-Beispiel in `GAMING.md` 65). | `studio/brain.py`, `studio/candidates.py` |
+| Ruhige Szenen | Aktiv für erkanntes Gameplay, die Watchlist und Watch-Aufnahmen. Etwa alle 90 Sekunden ein lokaler Blick auf das letzte Fenster. Ein stilles Bild (Menü, Standbild) verbraucht keinen KI-Aufruf. Ein bewegtes Bild wird höchstens alle 600 Sekunden und höchstens 6-mal pro rollender Streamstunde an dieselbe KI geschickt, Wiederholungen inklusive (`PEAKCUT_QUIET_REVIEW_INTERVAL`, `PEAKCUT_QUIET_REVIEWS_PER_HOUR`). 0 schaltet die Extra-Aufrufe aus. Ist das Kontingent voll oder antwortet der Dienst erst nach mehr als zwei Minuten, wird das Fenster verworfen, die Aufnahme läuft weiter. Der Schnitt muss auf einem der fünf Bilder liegen. Es gibt kein Transkript und keinen Sprecher-Satz. Der Hook ist eine feste Bezeichnung. | `studio/live.py` `_consider_quiet`, `studio/brain.py` `judge_quiet`, `studio/candidates.py` |
+| Bild und Bewegung | Stichprobe, kein Dauerblick. Facecam einmal pro Video. Ad-Pausen über `studio/quality.py` `static_ranges`, nur wenn `PEAKCUT_SKIP_STATIC=1`. Der ruhige Blick oben ist dieselbe Art Stichprobe, nur ohne Ton- oder Chat-Sprung. | `studio/facecam.py`, `studio/quality.py`, `studio/jobs.py` |
 | Spielkontext | 24 Spiele als Textliste, darunter GTA VI. Tags und ein Zusatz im Prompt. Kein Wissen über Missionen, Kills oder die Karte. | `studio/games.py` `GAMES` |
 
 Watchlist-Punkte (`studio/selection.py`): Priorität A/B/C = 30/15/0, bestätigte GTA-VI-Kategorie +30, nur Titel +10, Warten bis +60, Abzug für bereits aufgenommene Minuten und fertige Clips. Ab drei Stunden Wartezeit kommt der älteste Kandidat vor dem höheren Punktwert. Wechsel bei einem Platz: mindestens 20 Minuten Aufnahme, 10 Minuten Pause, nach 60 Minuten oder bei 25 Punkten Vorsprung über zwei Prüfungen.
 
 Im Gaming-Pfad (`studio/live.py` `_transcribe_step`) wird anstehendes Audio verworfen, sobald ein Spiel oder die Watchlist erkannt ist. Wörter, „clip that“ und die Trigger-Wörter laufen dort nicht. Highlights kommen aus Lautstärke, Twitch-Chat und einer Bildprüfung. Ohne KI-Key entfällt die Bildprüfung; ein reiner Lautstärkefund bleibt unter der Qualitätsgrenze für Buffer (`studio/quality.py` `gameplay_issue`).
 
-`ai_only_on_spike` schiebt die planmäßige KI-Frage auf bis zu 10 Minuten (`QUIET_MAX = 600`). Ruhige Momente ohne Sprung fallen durch. Pull Request [#9](https://github.com/drerie222/peakcut/pull/9) will genau das ergänzen und ist nicht gemergt.
+`ai_only_on_spike` schiebt die planmäßige Wort-Frage auf bis zu 10 Minuten (`QUIET_MAX = 600`). Im Gaming-Pfad gibt es diese Wort-Frage ohnehin nicht. Ruhige Stellen ohne Sprung gehen über die Bildfenster oben, nicht über die Wort-Richter. Ein stilles oder übersehenes Stück zwischen zwei Fenstern bleibt unsichtbar. Pull Request [#9](https://github.com/drerie222/peakcut/pull/9) wollte dasselbe Loch schließen, zählt die Extra-Aufrufe aber zusammen mit Sprung, Facecam und Talk, und lässt ein volles Kontingent bis zu einer Stunde liegen. Der ist nicht gemergt.
 
 Tote oder unbenutzte Stellen: `Session._chat_spike` ist entfernt. `auto_jump_pct` steuert die Sprung-Schwelle und steht im Creator-Setup. `brain.find_live_clips` hat weiter keinen Aufrufer.
 
@@ -124,7 +125,7 @@ Die letzten Messungen in `HETZNER.md` und `docs/OPERATIONS.md` stammen aus einem
 
 Umgebung dieser Prüfung: Python 3.12.3, ffmpeg 6.1.1, Abhängigkeiten aus `requirements.txt`. `python -m compileall -q studio tests` endete mit Code 0. Es gibt kein Ruff, Flake8, Mypy oder Coverage-Setup. Eine Abdeckungszahl existiert deshalb nicht.
 
-`python tests/run.py` endete auf `503c5f6` mit Code 0, 698 bestandene Prüfungen in 28 Gruppen. Der Runner zählt Zeilen, die mit `PASS` beginnen. Übersprungene Prüfungen kennt er nicht; im Protokoll stand keine. Pull Request #11 lief lokal erneut (Python 3.12.3, ffmpeg 6.1.1): 737 bestanden, 0 fehlgeschlagen, 29 Gruppen. Geändert haben sich nur die beiden Gruppen unten; die übrigen Zähler sind dieselben wie auf `503c5f6`.
+`python tests/run.py` endete auf `503c5f6` mit Code 0, 698 bestandene Prüfungen in 28 Gruppen. Der Runner zählt Zeilen, die mit `PASS` beginnen. Übersprungene Prüfungen kennt er nicht; im Protokoll stand keine. Pull Request #11: 737 bestanden, 29 Gruppen. Dieser Branch, nach dem Rebase auf `d0a5884`: 765 bestanden, 0 fehlgeschlagen, 30 Gruppen. Neu gegenüber #11 ist die Gruppe „quiet gaming scenes“ (28). Die übrigen Zähler sind die von #11.
 
 | Gruppe | Bestanden |
 |---|---:|
@@ -144,6 +145,7 @@ Umgebung dieser Prüfung: Python 3.12.3, ffmpeg 6.1.1, Abhängigkeiten aus `requ
 | gaming clip quality and speaker attribution | 19 |
 | full gameplay TikTok layout and rendering | 25 |
 | 24x7 quotas, capture and recovery | 31 |
+| quiet gaming scenes | 28 |
 | Hetzner scheduling, resource limits, retention and drafts | 31 |
 | the new-version notice | 42 |
 | a jump in loudness or chat | 17 |
@@ -157,7 +159,7 @@ Umgebung dieser Prüfung: Python 3.12.3, ffmpeg 6.1.1, Abhängigkeiten aus `requ
 | the storage folder: full drive, open, move | 20 |
 | security: visitor address, email addresses, Google sign-in, prompts | 21 |
 | long logs, the machine monitor, failed recordings, admin day totals | 9 |
-| **Summe nach Pull Request #11** | **737 bestanden, 0 fehlgeschlagen, 0 übersprungen** |
+| **Summe** | **765 bestanden, 0 fehlgeschlagen, 0 übersprungen** |
 
 Die Gruppe „fresh installs“ hat das Sprachmodell einmal in den Wegwerf-Datenordner geladen und der Runner hat den Ordner danach gelöscht. Buffer, Discord, KI und Plattformen bleiben in der Suite simuliert. Medien sind synthetisch (ffmpeg-Testbilder), keine fremden Streams.
 
@@ -194,9 +196,9 @@ Commit `a920a91` hatte die GitHub-Tests einmal entfernt. Der Workflow oben ist s
 | [#6](https://github.com/drerie222/peakcut/pull/6) | gemergt | Qualitätsprüfung und isolierte Streamersprache |
 | [#7](https://github.com/drerie222/peakcut/pull/7) | gemergt | 24/7-Kontingente, Aufnahme, Wiederaufnahme |
 | [#8](https://github.com/drerie222/peakcut/pull/8) | gemergt | Full Gameplay / TikTok als Standard |
-| [#9](https://github.com/drerie222/peakcut/pull/9) | offen, mergebar, CI grün | Ruhige Gaming-Highlights, planmäßige Bildfenster, KI-Zähler. Der PR-Text nennt 728 Prüfungen. Dieser Lauf hat den Branch nicht selbst ausgeführt. |
+| [#9](https://github.com/drerie222/peakcut/pull/9) | offen, nicht mergen | Ruhige Gaming-Highlights. Der Ansatz ist brauchbar, der Branch ist vor diesem Stand und hält Kandidaten bei vollem Kontingent bis zu einer Stunde. Ersetzt durch die ruhigen Bildfenster in diesem Baum. Schließen bleibt ein eigener Schritt und wird hier nicht ausgeführt. |
 | [#10](https://github.com/drerie222/peakcut/pull/10) | gemergt | Diese Bestandsaufnahme: `docs/STATUS.md` und `docs/ROADMAP.md`. |
-| [#11](https://github.com/drerie222/peakcut/pull/11) | offen | Update-Prüfung und Stern-Button auf diesen Fork, `auto_jump_pct` angeschlossen, `_chat_spike` entfernt, Testzahlen ohne festen Zähler. |
+| [#11](https://github.com/drerie222/peakcut/pull/11) | gemergt (`d0a5884`) | Update-Prüfung und Stern-Button auf diesen Fork, `auto_jump_pct` angeschlossen, `_chat_spike` entfernt, Testzahlen ohne festen Zähler. |
 
 ## Schwächen
 
@@ -204,7 +206,7 @@ Schweregrade: hoch = verbiegt das Ziel oder kann Daten und Kosten treffen. Mitte
 
 | ID | Schwere | Befund |
 |---|---|---|
-| H1 | hoch | Moment-Suche ist ein Sprungdetektor. Ruhige GTA-Szenen, YouTube und Kick ohne Chat, und alles ohne Lautstärke- oder Chat-Sprung fallen aus. Die Zuschauerzahl wird gelesen und nicht benutzt. |
+| H1 | hoch | Die Moment-Suche ist kein reiner Sprungdetektor mehr, aber die ruhigen Fenster sehen nur einen Ausschnitt: höchstens sechs Bildaufrufe pro Streamstunde, ein Fenster von etwa 75 Sekunden. YouTube und Kick haben weiter keinen Chat. Die Zuschauerzahl wird gelesen und nicht benutzt. |
 | H2 | hoch | Ein Aufnahmeplatz und 4 GB RAM können die 30er-Liste nicht parallel bedienen. Fertige Clips haben kein Ablaufdatum. `HETZNER.md` sagt, dass die 80-GB-Platte dadurch vollläuft. Rohdateien schon: 168 Stunden im Profil, sonst nie (`PEAKCUT_RAW_RETENTION_HOURS` Standard 0). |
 | H3 | hoch | Der Gaming-Pfad erzeugt ohne bestätigte Mikrofonspur keine Untertitel. Öffentliche Streams haben diese Spur fast nie. Gleichzeitig wirft derselbe Pfad das Live-Audio weg, also auch „clip that“. |
 | H4 | hoch | Der Weg endet beim Menschen: Buffer-Entwurf, Qualitäts-Sperre, ausgeschaltetes Autopost für Watchlist-Clips. Das schützt vor ungeprüften Posts. Es ist kein autonomer Publisher. Ein KI-Tageslimit kann die Bildfreigabe stundenlang anhalten. |
@@ -227,5 +229,5 @@ Keine Schlüssel, Webhook-URLs, Passwörter oder Server-Adressen im Git. Die Dom
 - Ob der Hetzner-Server läuft, welches Commit dort liegt und wie voll Platte und RAM sind.
 - Ob echte Twitch-, YouTube- oder Kick-Lives in der aktuellen yt-dlp-Version noch aufgehen.
 - Ob Gemini auf echten GTA-Bildern brauchbare Schnitte wählt. Die Tests füttern festgelegte JSON-Antworten.
-- Ob Pull Request #9 die 728 Prüfungen wirklich zählt. Sein Actions-Lauf ist grün; ausgeführt wurde er hier nicht.
+- Ob das eingestellte Modell auf echten ruhigen GTA-Bildern die festen Testdaten trifft. Die Suite schickt festgelegtes JSON, kein echtes Bild an einen Anbieter.
 - Der Abstand zu Upstream über die Update-URL hinaus. Ein voller Abgleich der beiden `main`-Branches war nicht Teil dieser Prüfung.

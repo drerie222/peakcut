@@ -147,7 +147,8 @@ def job_dir(jid) -> Path:
     return Path(_jobs[jid]["dir"])
 
 
-HIDDEN = ("dir", "user", "source_path", "recover", "candidates", "recording_offsets", "recording_probe_part")
+HIDDEN = ("dir", "user", "source_path", "recover", "candidates", "recording_offsets", "recording_probe_part",
+          "quiet_reviews")
 
 
 def public(job) -> dict:
@@ -156,7 +157,7 @@ def public(job) -> dict:
     out["source"] = {k: v for k, v in job["source"].items() if k != "path"}
     out["clips"] = [{k: v for k, v in c.items() if k not in ("src", "fixed_words", "fixed_for")} for c in job["clips"]]
     if job.get("candidates"):
-        out["candidates"] = [{k: entry[k] for k in ("id", "start", "end", "signal", "state", "reason", "due")
+        out["candidates"] = [{k: entry[k] for k in ("id", "start", "end", "signal", "state", "reason", "due", "analysis")
                               if k in entry} for entry in job["candidates"]]
     ai = job.get("ai") or {}
     out["ai"] = {"tokens": ai.get("tokens", 0), "note": ai.get("note", ""), "used": bool(ai.get("model"))}   # never the model, never raw errors

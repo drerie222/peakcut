@@ -276,6 +276,10 @@ LIVE_FPS = min(60, max(15, int(env("PEAKCUT_LIVE_FPS", "60"))))
 LIVE_STALL_SECONDS = max(20, int(env("PEAKCUT_LIVE_STALL_SECONDS", "45")))
 LIVE_CANDIDATES = max(1, int(env("PEAKCUT_LIVE_CANDIDATES", "16")))
 LIVE_CANDIDATE_HOURS = max(1, float(env("PEAKCUT_LIVE_CANDIDATE_HOURS", "30")))
+# Extra vision calls for gaming stretches with no loudness or chat jump. 0 turns them off.
+# The interval is the shortest gap between those calls. Local still-picture checks do not count.
+QUIET_REVIEW_INTERVAL = max(60, int(env("PEAKCUT_QUIET_REVIEW_INTERVAL", "600")))
+QUIET_REVIEWS_PER_HOUR = max(0, int(env("PEAKCUT_QUIET_REVIEWS_PER_HOUR", "6")))
 AI_PROVIDER = env("PEAKCUT_AI_PROVIDER", "gemini").strip().lower()            # gemini, openai, xai, groq, openrouter, anthropic, ollama, custom
 AI_MODELS = [m.strip() for m in env("PEAKCUT_AI_MODELS", "").split(",") if m.strip()]   # tried in this order
 AI_BASE_URL = env("PEAKCUT_AI_BASE_URL", "").rstrip("/")                      # only for "custom", or to override a provider's address

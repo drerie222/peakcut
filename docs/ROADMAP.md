@@ -1,6 +1,6 @@
 # PeakCut-Roadmap
 
-Stand: 28. November 2026. Grundlage ist [STATUS.md](STATUS.md), geschrieben auf `main` bei `503c5f6`. Die abgehakten Zeilen sind der Stand von Pull Request #11.
+Stand: 28. November 2026. Grundlage ist [STATUS.md](STATUS.md). Die abgehakten Zeilen sind Pull Request #11 (Update-Prüfung, Sprung-Schwelle) und die ruhigen Bildfenster auf diesem Branch. Die offenen Zeilen beziehen sich auf `main` bei `503c5f6`, soweit #11 sie nicht schon erledigt hat.
 
 Jede Zeile ist eine Aufgabe zum Abhaken. Aufwand meint den Umfang der Änderung, keine Kalenderdauer.
 
@@ -14,10 +14,10 @@ Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen ec
 
 ## Zuerst
 
-- [ ] **Pull Request #9 lesen und entscheiden.** Er ergänzt planmäßige Bildfenster für ruhige Gaming-Momente, den Fall, der auf `main` am meisten Clips kostet (`H1` in STATUS.md). CI auf dem Branch ist grün. Vor dem Merge den Branch selbst gegen `main` lesen und `python tests/run.py` darauf laufen lassen. Der PR-Text nennt 728 Prüfungen; diese Bestandsaufnahme hat den Branch nicht ausgeführt.
-  - Aufwand: mittel (Review, nicht neu schreiben)
-  - Kosten: mehr Aufrufe an den schon eingestellten KI-Key. Kein neuer Anbieter.
-  - Server: nein, bis der Merge bewusst ausgerollt wird
+- [x] **Ruhige Gaming-Momente mit einem gedeckelten Bildaufruf.** Erledigt in diesem Stand, anstelle von Pull Request #9. Gameplay, Watchlist und Watch-Aufnahmen behalten Lautstärke und Twitch-Chat. Zusätzlich geht etwa alle 90 Sekunden ein lokaler Blick über das letzte Fenster. Ein stilles Bild verbraucht keinen Aufruf. Ein bewegtes Bild geht höchstens alle 10 Minuten und höchstens 6-mal pro rollender Streamstunde an den schon eingestellten KI-Key, Wiederholungen inklusive (`PEAKCUT_QUIET_REVIEWS_PER_HOUR`, Standard 6; `PEAKCUT_QUIET_REVIEW_INTERVAL`, Standard 600). 0 schaltet die Extra-Aufrufe aus. Ist das Kontingent voll oder will der Dienst länger als zwei Minuten warten, wird das Fenster verworfen. Die Aufnahme und die Sprung-Prüfung laufen weiter. Kein Transkript, kein Zitat, der Hook ist eine feste Bezeichnung, und der Schnitt muss auf einem der fünf Bilder liegen. #9 nicht mergen: sein Zähler gilt auch für Sprung, Facecam und Talk, und ein volles Kontingent lässt Kandidaten bis zu einer Stunde liegen. Schließen von #9 bleibt ein eigener Schritt.
+  - Aufwand: mittel
+  - Kosten: höchstens 6 zusätzliche Bildaufrufe pro Streamstunde am Standard. Kein neuer Anbieter. Stille Stellen zählen nicht.
+  - Server: nein, bis der Stand bewusst ausgerollt wird
 
 - [x] **Update-Prüfung und Dashboard-Links auf diesen Fork stellen.** Erledigt in Pull Request #11. `PEAKCUT_REPO` (Standard `drerie222/peakcut`) ist die eine Stelle für die Update-Prüfung und den Stern-Button. `.env.example` und das Hetzner-Profil setzen sie. Die älteren Namen `PEAKCUT_UPDATE_REPO` und `PEAKCUT_REPO_URL` gelten, wenn `PEAKCUT_REPO` leer ist. Der Follow-Link bleibt, weil kein eigener Zielkanal feststeht. Die Prüfung vergleicht Commits, nicht Releases, und bleibt still, wenn der Branch oder das Netz nicht antwortet (`M1`).
   - Aufwand: klein
@@ -73,12 +73,12 @@ Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen ec
 
 ## Größer, erst nach den kurzen Schritten
 
-- [ ] **Chat jenseits von Twitch.** YouTube und Kick liefern heute nur Bild und Lautstärke. Ein Chat-Signal dort wäre der größte Zuwachs nach #9 und der Zuschauerzahl. Twitch-Helix oder ein YouTube-Live-Chat braucht eine Entwickler-Anmeldung beim jeweiligen Anbieter, Kick oft eine instabile inoffizielle Quelle. Nichts davon in diesem Schritt anlegen.
+- [ ] **Chat jenseits von Twitch.** YouTube und Kick liefern heute nur Bild und Lautstärke, plus die gedeckelten ruhigen Bildfenster bei erkanntem Spiel. Ein Chat-Signal dort wäre der größte Zuwachs nach diesen Fenstern und der Zuschauerzahl. Twitch-Helix oder ein YouTube-Live-Chat braucht eine Entwickler-Anmeldung beim jeweiligen Anbieter, Kick oft eine instabile inoffizielle Quelle. Nichts davon in diesem Schritt anlegen.
   - Aufwand: groß
   - Kosten: in der Regel keine Nutzungsgebühr, aber ein Entwicklerkonto und laufende Pflege, wenn die inoffizielle Quelle kippt
   - Server: nein bis zum Ausrollen
 
-- [ ] **Bildprüfung öfter, innerhalb des vorhandenen Kontingents.** #9 ist der erste Schritt. Danach erst entscheiden, ob mehr JPEG-Streifen pro Stunde den Key rechtfertigen. Kein zweites Vision-Abo parallel aufmachen. Spielzustand (Killfeed, Minimap, Mission) ist ein eigenes Modell und hier kein nächster Schritt.
+- [ ] **Bildprüfung öfter, innerhalb des vorhandenen Kontingents.** Die ruhigen Fenster sind der erste Schritt und bleiben bei 6 Aufrufen pro Streamstunde, solange niemand den Wert höher setzt. Danach erst entscheiden, ob mehr JPEG-Streifen pro Stunde den Key rechtfertigen. Kein zweites Vision-Abo parallel aufmachen. Spielzustand (Killfeed, Minimap, Mission) ist ein eigenes Modell und hier kein nächster Schritt.
   - Aufwand: groß
   - Kosten: mehr Verbrauch des vorhandenen Keys. Ein neues Vision-Abo nur nach separater Freigabe
   - Server: nein

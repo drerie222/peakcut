@@ -7,13 +7,71 @@ import time
 import uuid
 from pathlib import Path
 
-from . import ai_limits, brain, config, ctx, facecam, jobs, load
+from . import ai_limits, brain, config, ctx, facecam, jobs, load, usage
 
 _lock = threading.RLock()
+_budget_lock = threading.Lock()
 _running = set()
 _SEGMENT = re.compile(r"p\d+_\d+\.ts")
 _PENDING = {"waiting", "accepted", "failed"}
 _MAX_HISTORY = 40
+# Mean luma change between sampled frames. Frozen, black and menu frames sit under this.
+# Quiet play still moves, so it can be sent on. This check spends no AI call.
+QUIET_MOTION = 1.5
+_QUIET_WAIT = 120  # a missed quiet moment is not worth holding the queue longer than this
+
+
+def sample_times(start, end):
+    """Five moments spread through a quiet window, on the stream clock."""
+    span = end - start
+    return [round(start + span * frac, 1) for frac in (0.08, 0.30, 0.52, 0.74, 0.92)]
+
+
+def _quiet_jobs(job):
+    """A restarted recording of the same broadcast shares one hourly quiet-review budget."""
+    broadcast = job.get("watch_broadcast")
+    if not broadcast:
+        return [job]
+    return [other for other in jobs.all_jobs()
+            if other.get("user") == job.get("user") and other.get("watch_broadcast") == broadcast]
+
+
+def quiet_recent(job, now=None):
+    now = time.time() if now is None else now
+    return sorted(at for record in _quiet_jobs(job) for at in record.get("quiet_reviews", []) if at > now - 3600)
+
+
+def quiet_room(job, now=None):
+    """True when another quiet-scene vision call is still inside this stream's hourly cap."""
+    limit = config.QUIET_REVIEWS_PER_HOUR
+    if limit <= 0:
+        return False
+    return len(quiet_recent(job, now)) < limit
+
+
+def quiet_resume_at(job, now=None):
+    """When the next quiet review may be tried. 0 means one can be tried now."""
+    now = time.time() if now is None else now
+    limit = config.QUIET_REVIEWS_PER_HOUR
+    if limit <= 0:
+        return now + 3600
+    times = quiet_recent(job, now)
+    if len(times) < limit:
+        return 0
+    return times[-limit] + 3600
+
+
+def charge_quiet(job, now=None):
+    """Count one quiet-scene vision attempt. False when the hourly cap is already used up."""
+    now = time.time() if now is None else now
+    with _budget_lock:
+        if not quiet_room(job, now):
+            return False
+        job["quiet_reviews"] = [at for at in job.get("quiet_reviews", []) if at > now - 3600] + [now]
+        stats = job.setdefault("pipeline", {})
+        stats["quiet_reviews"] = stats.get("quiet_reviews", 0) + 1
+        jobs.save(job)
+        return True
 
 
 def _folder(job, entry):
@@ -32,14 +90,17 @@ def _finish(job, entry, state, reason):
         shutil.rmtree(_folder(job, entry), ignore_errors=True)
 
 
-def enqueue(job, settings, segments, start, end, peak, signal):
+def enqueue(job, settings, segments, start, end, peak, signal, *, quiet=False):
     """Keep hard links before the recorder advances its rolling buffer."""
     with _lock:
         history = job.setdefault("candidates", [])
         if brain._overlaps(start, end, job["clips"] + [c for c in history if c["state"] in _PENDING | {"rendered"}]):
             return False
-        if (load.disk_full() or sum(c["state"] in _PENDING for j in jobs.all_jobs() for c in j.get("candidates", []))
-                >= config.LIVE_CANDIDATES):
+        pending = sum(c["state"] in _PENDING for j in jobs.all_jobs() for c in j.get("candidates", []))
+        quiet_pending = sum(1 for c in history if c.get("quiet") and c["state"] in _PENDING)
+        # Leave room for a loudness or chat jump, and keep only one quiet window at a time.
+        if (load.disk_full() or pending >= config.LIVE_CANDIDATES
+                or (quiet and (quiet_pending >= 1 or pending >= max(1, config.LIVE_CANDIDATES - 1)))):
             stats = job.setdefault("pipeline", {})
             stats["candidate_overload"] = stats.get("candidate_overload", 0) + 1
             return False
@@ -55,6 +116,8 @@ def enqueue(job, settings, segments, start, end, peak, signal):
                      created=now, due=now, state="waiting", attempts=0, min_score=settings["min_score"],
                      min_gap=settings["min_gap_min"] * 60, per_hour=settings["live_per_hour"],
                      layout=settings["layout"], style=settings["style"], segments=[])
+        if quiet:
+            entry.update(quiet=True, analysis="not_called", min_len=settings["min_len"], max_len=settings["max_len"])
         folder = _folder(job, entry)
         try:
             folder.mkdir(parents=True)
@@ -100,7 +163,107 @@ def _dispatch(job, entry, clip):
             _running.discard(entry["id"])
 
 
+def _quiet_drop(job, entry, analysis, reason):
+    entry["analysis"] = analysis
+    _finish(job, entry, "rejected", reason)
+
+
+def _quiet_defer(job, entry, exc):
+    """A short provider pause can be retried once. A long one is dropped so the queue does not sit for hours."""
+    with _lock:
+        entry["attempts"] += 1
+        wait = exc.retry_at - time.time()
+        if wait > _QUIET_WAIT or entry["attempts"] >= 2:
+            _quiet_drop(job, entry, "skipped_busy",
+                        "The quiet review was dropped because the AI service asked for a long wait.")
+            return
+        entry.update(due=max(time.time() + 5, exc.retry_at), analysis="api_failed", wait_reason=exc.reason,
+                     reason="The AI service was busy. One short retry is scheduled.")
+        jobs.save(job)
+
+
+def _quiet_fail(job, entry):
+    with _lock:
+        entry["attempts"] += 1
+        if entry["attempts"] >= 2:
+            _quiet_drop(job, entry, "api_failed", "The quiet review was dropped after the AI service failed.")
+            return
+        entry.update(due=time.time() + 30, analysis="api_failed", wait_reason="",
+                     reason="The AI service did not answer. One retry is scheduled.")
+        jobs.save(job)
+
+
+def _review_quiet(job, entry):
+    """Show one quiet window to the vision model, or drop it without waiting out the hour."""
+    start, end = entry["start"], entry["end"]
+    if not quiet_room(job):
+        with _lock:
+            stats = job.setdefault("pipeline", {})
+            stats["quiet_skipped_budget"] = stats.get("quiet_skipped_budget", 0) + 1
+            _quiet_drop(job, entry, "skipped_budget", "AI not called: the hourly quiet-review budget is used up.")
+        return
+    try:
+        jpeg, frames, activity = facecam.frame_sheet(_segments(job, entry), sample_times(start, end))
+    except Exception:  # noqa: BLE001 - unreadable footage is a skip, not a stuck review
+        jpeg, frames, activity = b"", [], 0.0
+    if not jpeg or len(frames) < 2:
+        with _lock:
+            _quiet_drop(job, entry, "image_failed", "AI not called: the saved frames could not be read.")
+        return
+    if activity < QUIET_MOTION:
+        with _lock:
+            stats = job.setdefault("pipeline", {})
+            stats["quiet_skipped_static"] = stats.get("quiet_skipped_static", 0) + 1
+            _quiet_drop(job, entry, "skipped_static", "AI not called: the picture barely changed.")
+        return
+    if not charge_quiet(job):
+        with _lock:
+            stats = job.setdefault("pipeline", {})
+            stats["quiet_skipped_budget"] = stats.get("quiet_skipped_budget", 0) + 1
+            _quiet_drop(job, entry, "skipped_budget", "AI not called: the hourly quiet-review budget is used up.")
+        return
+    wall = time.monotonic()
+    try:
+        usage.set_context(job.get("creator"), job["title"] or "Live stream")
+        clip, reason = brain.judge_quiet(
+            jpeg, start, end, job["title"], job.get("game"), frames=frames,
+            min_len=entry["min_len"], max_len=entry["max_len"], timeout=config.LIVE_AI_TIMEOUT)
+    except ai_limits.Deferred as exc:
+        _quiet_defer(job, entry, exc)
+        return
+    except Exception:  # noqa: BLE001
+        _quiet_fail(job, entry)
+        return
+    finally:
+        jobs.add_timing(job, "highlight_ai", time.monotonic() - wall)
+    with _lock:
+        stats = job.setdefault("pipeline", {})
+        stats["visual_checks"] = stats.get("visual_checks", 0) + 1
+        if not clip or clip["score"] < entry["min_score"]:
+            text = reason if not clip else f"Score {clip['score']} is below the required {entry['min_score']}. {reason}"
+            _quiet_drop(job, entry, "no_highlight", text)
+            return
+        recent = [c for c in job["clips"] if c.get("score", 0) > 0 and c.get("made_at", 0) >= time.time() - 3600]
+        if (len(recent) >= entry["per_hour"] or brain._overlaps(clip["start"], clip["end"], job["clips"])
+                or any(abs(clip["start"] - c["start"]) < entry["min_gap"] for c in job["clips"])):
+            _quiet_drop(job, entry, "no_highlight",
+                        "An existing clip overlaps this moment or the clip frequency limit was reached.")
+            return
+        clip.update(id="moment-" + entry["id"], candidate=entry["id"], status="queued", version=0,
+                    evidence="visual", peak_sec=clip.get("peak_sec", entry["peak"]),
+                    reason=clip.get("reason") or "Visible action",
+                    quality_min_score=entry["min_score"], style=entry["style"], layout=entry["layout"],
+                    captions=job["options"].get("captions", True), made_at=time.time())
+        job["clips"].append(clip)
+        entry["analysis"] = "verified"
+        _finish(job, entry, "accepted", clip["reason"])
+        _dispatch(job, entry, clip)
+
+
 def _review(job, entry):
+    if entry.get("quiet"):
+        _review_quiet(job, entry)
+        return
     start, end, peak = (entry[k] for k in ("start", "end", "peak"))
     wall = time.monotonic()
     clip_id = "moment-" + entry["id"]
@@ -168,7 +331,8 @@ def run_round():
                     elif entry["state"] == "waiting" and entry["due"] <= now:
                         due.append((entry["due"], job, entry))
     if config.ai_ready() and due and not load.render_disk_full():
-        _, job, entry = min(due, key=lambda item: item[0])
+        # A loudness or chat jump is reviewed before a quiet window that became due at the same time.
+        _, job, entry = min(due, key=lambda item: (bool(item[2].get("quiet")), item[0]))
         with ctx.as_user(job["user"]):
             _review(job, entry)
 
