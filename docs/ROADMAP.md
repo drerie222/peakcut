@@ -1,6 +1,6 @@
 # PeakCut-Roadmap
 
-Stand: 28. November 2026, `main` bei `503c5f6`. Grundlage ist [STATUS.md](STATUS.md).
+Stand: 28. November 2026. Grundlage ist [STATUS.md](STATUS.md), geschrieben auf `main` bei `503c5f6`. Die abgehakten Zeilen sind der Stand von Pull Request #11.
 
 Jede Zeile ist eine Aufgabe zum Abhaken. Aufwand meint den Umfang der Änderung, keine Kalenderdauer.
 
@@ -19,7 +19,7 @@ Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen ec
   - Kosten: mehr Aufrufe an den schon eingestellten KI-Key. Kein neuer Anbieter.
   - Server: nein, bis der Merge bewusst ausgerollt wird
 
-- [ ] **Update-Prüfung und Dashboard-Links auf diesen Fork stellen.** Standard in `studio/updates.py` und `studio/config.py` ist `haziqahmedqasmi/peakcut` (`M1`). `PEAKCUT_UPDATE_REPO=drerie222/peakcut` gehört in `.env.example` und ins Hetzner-Profil, die Code-Standards auf dasselbe Repo. Den Follow-Link nur ändern, wenn ein eigener Zielkanal feststeht.
+- [x] **Update-Prüfung und Dashboard-Links auf diesen Fork stellen.** Erledigt in Pull Request #11. `PEAKCUT_REPO` (Standard `drerie222/peakcut`) ist die eine Stelle für die Update-Prüfung und den Stern-Button. `.env.example` und das Hetzner-Profil setzen sie. Die älteren Namen `PEAKCUT_UPDATE_REPO` und `PEAKCUT_REPO_URL` gelten, wenn `PEAKCUT_REPO` leer ist. Der Follow-Link bleibt, weil kein eigener Zielkanal feststeht. Die Prüfung vergleicht Commits, nicht Releases, und bleibt still, wenn der Branch oder das Netz nicht antwortet (`M1`).
   - Aufwand: klein
   - Kosten: keine
   - Server: nein. Wirkt dort erst nach dem nächsten Deploy, und der braucht Freigabe
@@ -29,7 +29,12 @@ Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen ec
   - Kosten: keine
   - Server: nein
 
-- [ ] **Tote Schalter entfernen oder anschließen.** `auto_jump_pct` wirkt nicht, `Session._chat_spike` wird nicht aufgerufen, `brain.find_live_clips` hat keinen Aufrufer, `GAMING.md` beschreibt den alten Namen (`M5`). Entweder die gespeicherte Prozentzahl in `_watch_spikes` benutzen oder das Feld aus Creator-Setup und Doku nehmen. Dieselbe Runde: die Testzahlen 623 und 642 in `HETZNER.md` und `docs/OPERATIONS.md` auf den aktuellen Lauf stellen.
+- [x] **Tote Schalter `auto_jump_pct` und `_chat_spike`, und die festen Testzahlen.** Erledigt in Pull Request #11. `auto_jump_pct` (Standard 60, Grenzen 20 bis 300) ist die Schwelle in `_watch_spikes` und steht im Creator-Setup. `_chat_spike` ist entfernt. `GAMING.md` nennt `_watch_spikes`. `HETZNER.md` und `docs/OPERATIONS.md` verweisen auf `python tests/run.py` statt auf 623 und 642 (`M5`).
+  - Aufwand: klein
+  - Kosten: keine
+  - Server: nein
+
+- [ ] **`brain.find_live_clips` entfernen oder anschließen.** Die Funktion hat keinen Aufrufer (`M5`). Der Rest der alten Zeile zu toten Schaltern und Testzahlen ist in Pull Request #11 erledigt.
   - Aufwand: klein
   - Kosten: keine
   - Server: nein
