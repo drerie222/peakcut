@@ -1768,6 +1768,7 @@ function liveHtml(j) {
     <div class="stats"><div class="stat"><b>${fmt(L.elapsed)}</b><span>Recorded</span></div><div class="stat"><b>${Math.round(L.buffer_sec / 60)} min</b><span>Kept in buffer</span></div>
       <div class="stat">${everyPick(j.creator, L.every_min ?? 3)}<span>${L.every_min === 0 ? (L.auto?.warming ? "AI checks: learning the stream" : L.auto?.waiting ? "AI checks: jump spotted, checking soon" : `AI checks on jumps · ${L.auto?.spikes || 0} so far`) : "AI checks every"}</span></div>
       <div class="stat"><b>${L.checks}</b><span>AI calls${L.skipped ? ` · ${L.skipped} skipped` : ""}${L.rejected ? ` · ${L.rejected} turned down` : ""}</span></div><div class="stat"><b>${j.clips.length}</b><span>Clips so far</span></div>
+      ${L.quiet ? `<div class="stat"><b>${L.quiet.used}/${L.quiet.per_hour}</b><span>Quiet reviews this hour</span></div>` : ""}
       ${L.pending_clips ? `<div class="stat"><b>${L.pending_clips}</b><span>Hand clip being prepared</span></div>` : ""}</div>
     <div class="meters">
       <div class="meter"><h4>Loudness, last minute</h4>${spark(L.level, "", -55, -8)}</div>
@@ -2312,9 +2313,11 @@ function drawWatchlist() {
         <td data-l="Highlights and clips"><span>${clips.filter(k => k.score > 0).length} highlights · ${done} ready · ${processing} processing</span>
         ${drafts || exports || sent || held ? `<span class="sub">${drafts} Buffer drafts · ${exports} waiting · ${held} held · ${sent} sent</span>` : ""}
         ${record ? `<span class="sub">${phases.visual_checks || 0} visual checks · ${phases.transcribe_seconds || 0} s speech · ${phases.visual_seconds || 0} s review · ${phases.render_seconds || 0} s render · ${phases.export_seconds || 0} s export</span>
+          ${(phases.quiet_reviews || phases.quiet_skipped_static || phases.quiet_skipped_budget) ? `<span class="sub">${phases.quiet_reviews || 0} quiet reviews · ${phases.quiet_skipped_static || 0} still pictures skipped · ${phases.quiet_skipped_budget || 0} skipped at the quiet-review limit</span>` : ""}
           ${phases.candidate_overload || phases.candidate_missing_media ? `<span class="sub">${phases.candidate_overload || 0} missed at capacity · ${phases.candidate_missing_media || 0} missing source footage</span>` : ""}` : ""}
         ${recent.length ? `<details><summary>${moments.filter(m => m.state === "waiting").length} waiting · ${moments.filter(m => ["accepted","rendered"].includes(m.state)).length} accepted · ${moments.filter(m => m.state === "rejected").length} rejected</summary>
           ${recent.map(m => `<div class="sub">${fmt(m.start)}–${fmt(m.end)} · ${esc(m.state)} · ${esc(m.signal)}
+          ${m.analysis === "skipped_static" ? " · still picture" : m.analysis === "skipped_budget" ? " · budget" : m.analysis === "no_highlight" ? " · no highlight" : m.analysis === "skipped_busy" ? " · AI busy" : ""}
           ${m.reason ? `<span>${esc(m.reason)}</span>` : ""}${m.state === "failed" ? ` <button class="btn sm" data-act="candidate-retry" data-j="${esc(m.job)}" data-c="${esc(m.id)}">Retry</button>` : ""}</div>`).join("")}
           </details>` : ""}
         ${lastError ? `<span class="err">${esc(lastError)}</span>` : ""}</td>

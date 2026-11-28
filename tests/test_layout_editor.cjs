@@ -51,6 +51,46 @@ const job = { id:"synthetic-job", kind:"video", status:"done", title:"Synthetic 
     await saved;
     assert.equal(update.layout, "full_gameplay");
     console.log("The mobile clip editor keeps old layouts and sends the Full Gameplay / TikTok selection to the remake API.");
+
+    const liveText = await page.evaluate(() => {
+      const card = {
+        id: "live1", title: "Quiet GTA", uploader: "Synthetic", stage: "Recording",
+        source: {name: "Quiet GTA"}, clips: [],
+        live: {elapsed: 400, lines: [], level: [-42], chat: null, checks: 1, buffer_sec: 120, pending_clips: 0,
+               every_min: 3, verdicts: [{t: 90, result: "Quiet stretch queued for a visual review"}],
+               quiet: {used: 2, per_hour: 6, interval: 600}}
+      };
+      const holder = document.createElement("div");
+      holder.innerHTML = liveHtml(card);
+      const withBudget = holder.innerText;
+      card.live.quiet = null;
+      holder.innerHTML = liveHtml(card);
+      return {withBudget, without: holder.innerText};
+    });
+    assert.match(liveText.withBudget, /2\/6/);
+    assert.match(liveText.withBudget, /Quiet reviews this hour/);
+    assert.doesNotMatch(liveText.without, /Quiet reviews this hour/);
+
+    await page.evaluate(() => {
+      S.creators = [{id: "c1", name: "Racer", auto_watch: true, watchlist: {order: 1, priority: "A"},
+                     channels: {twitch: "https://twitch.tv/racer"}, live_job: "job1"}];
+      S.jobs = [{id: "job1", creator: "c1", watch_broadcast: "b", status: "live", duration: 400, title: "Quiet GTA",
+                 clips: [], stage: "Recording",
+                 candidates: [{id: "m1", start: 12, end: 87, state: "rejected", signal: "Quiet review",
+                               analysis: "skipped_static", reason: "AI not called: the picture barely changed."}],
+                 pipeline: {visual_checks: 1, quiet_reviews: 2, quiet_skipped_static: 3, quiet_skipped_budget: 1}}];
+      S.status = {user: {name: "Fixture", email: "fixture@example.test"}, accounts: [], watchlist: {limit: 1, ceiling: 1}};
+      go("watchlist");
+    });
+    const watch = await page.locator("#watch-rows").innerText();
+    assert.match(watch, /2 quiet reviews/);
+    assert.match(watch, /3 still pictures skipped/);
+    assert.match(watch, /1 skipped at the quiet-review limit/);
+    await page.getByText("0 waiting · 0 accepted · 1 rejected").click();
+    const open = await page.locator("#watch-rows").innerText();
+    assert.match(open, /still picture/);
+    assert.match(open, /the picture barely changed/);
+    console.log("The live card and watchlist show the quiet-review budget without offering a post.");
   } finally {
     await browser.close();
   }
