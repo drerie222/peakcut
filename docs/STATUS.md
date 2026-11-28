@@ -1,0 +1,228 @@
+# PeakCut-Bestandsaufnahme
+
+Stand: 28. November 2026. Geprüft wurde `main` bei Commit `503c5f6` (*Merge pull request #8*, 19. November 2026). Diese Datei beschreibt den Code, die Tests und die GitHub-Historie. Sie beschreibt keinen laufenden Produktionsserver: es wurde keine Verbindung zu Hetzner aufgebaut, kein echtes Secret benutzt und nichts veröffentlicht.
+
+Die jüngeren Betriebshandbücher in diesem Repo sind Deutsch (`HETZNER.md`, `docs/OPERATIONS.md`). README, `GAMING.md` und `DEPLOY.md` sind Englisch. Diese Bestandsaufnahme ist deshalb Deutsch.
+
+## Kurzfazit
+
+PeakCut ist ein funktionsfähiger, selbst gehosteter Clip-Studio mit Dashboard, Warteschlange, Sprache-zu-Text, Untertiteln und Posting-Anbindung. Der Fork hat daraus zusätzlich eine Gaming-Watchlist, Live-Aufnahme, Facecam-Erkennung, Discord-Webhooks, Buffer-Entwürfe und ein enges Ressourcenprofil für einen kleinen Hetzner-Server gemacht. Die automatisierten Tests dazu sind umfangreich und auf diesem Commit grün.
+
+Gegen das Ziel eines weitgehend autonomen Agenten für virale GTA-6-Clips fehlt der geschlossene Weg. Die Watchlist nimmt standardmäßig einen Stream auf, sucht Momente vor allem über Lautstärke und Twitch-Chat, lässt im Gaming-Pfad das Live-Transkript aus und liefert TikTok-Entwürfe zur manuellen Prüfung. Ruhige Spielmomente, YouTube- und Kick-Chat sowie eine Veröffentlichung ohne Menschen sind nicht umgesetzt. Ein offener Pull Request (#9) beginnt bei den ruhigen Momenten und ist nicht in `main`.
+
+## Herkunft und Umfang
+
+| | |
+|---|---|
+| Dieses Repo | [drerie222/peakcut](https://github.com/drerie222/peakcut), öffentlicher Fork |
+| Upstream | [haziqahmedqasmi/PeakCut](https://github.com/haziqahmedqasmi/PeakCut), letzter Upstream-Push 26. November 2026 |
+| Commits auf `main` | 42, vom 14. bis 19. November 2026 |
+| Code | 42 Python-Module unter `studio/`, eine App-Seite `web/index.html` (2729 Zeilen), dazu Landing, Login, Admin, Rechtstexte |
+| Issues | Im Fork aus (`has_issues: false`). Die Suche findet 0 Issues. Die Nummern in älteren Commit-Texten (`#19`, `#28` …) gehören zum Upstream-Tracker |
+| Secrets im Git | Keine gefunden. `.env`, `secrets/` und `data/` stehen in `.gitignore` |
+
+Die Gaming-, Hetzner-, Buffer- und Discord-Arbeit liegt in den Fork-Commits ab dem 18. November 2026. Die Update-Prüfung zeigt weiter auf das Upstream-Repo, siehe Schwäche M1.
+
+## Behauptete Funktionen
+
+„Funktioniert“ heißt hier: der Codepfad ist da und die Testsuite deckt ihn mit simulierten Plattformen, KI, Discord und Buffer ab. Ein Live-Nachweis auf Twitch, YouTube, Kick oder dem Hetzner-Server gehört nicht zu diesem Stand.
+
+| Behauptung | Urteil | Woran das hängt |
+|---|---|---|
+| Läuft auf einem Hetzner-Server mit Ubuntu | Teilweise | Deploy-Profil ist da: `Dockerfile`, `docker-compose.yml`, `deploy/docker-compose.hetzner.yml`, `deploy/Caddyfile`, `HETZNER.md`, `docs/OPERATIONS.md`. Zielprofil: Ubuntu, 2 Shared vCPU, 4 GB RAM, 80 GB SSD, PostgreSQL 16, Caddy, Anmeldung an, Registrierung aus, nur Buffer-Entwürfe. Ob dieser Server gerade läuft, ist aus dem Repo nicht erkennbar und wurde hier nicht geprüft. `HETZNER.md` und `docs/OPERATIONS.md` sagen selbst, dass ein 24-Stunden-Lauf auf der echten Hardware und der öffentliche TLS-Handshake mit der eigenen Domain offen sind. |
+| Web-Dashboard | Funktioniert | `web/index.html` ist die angemeldete App, ohne Build-Schritt. Routen und der Request-Gate sitzen in `studio/server.py`. Mit `PEAKCUT_ACCOUNTS=0` (Code-Standard) öffnet das Dashboard ohne Login und bindet an `127.0.0.1`. Docker und das Hetzner-Profil setzen Anmeldung an. |
+| Automatische Stream-Überwachung | Funktioniert, mit Lücken | `studio/live.py` `watch_loop` etwa alle 120 Sekunden, `studio/watchlist.py` `poll`, `studio/profiles.py` `live_shared` für YouTube, Twitch und Kick über öffentliche Seiten und yt-dlp. Neue Abfragen mindestens 2 Sekunden auseinander. Chat nur bei Twitch. |
+| Streamer-Watchlist | Funktioniert | `studio/watchlist.py` `PRESET`: 30 feste Kanäle, Priorität A/B/C, Layout Full Gameplay, 25–90 Sekunden. Import über **Watchlist → Import 30 streamers** (`web/index.html`). Neue Einträge starten aus. Auswahl in `studio/selection.py`. |
+| Automatische Aufnahme und Verarbeitung | Funktioniert, ein Platz | `studio/live.py` `Session`: ffmpeg kopiert den Stream in rollende `.ts`-Segmente, PCM nur für die Analyse. Schnitte über `studio/jobs.py` und `studio/render.py`. Standard und Hetzner-Profil: eine Aufnahme, ein Job-Worker (`PEAKCUT_LOW_RESOURCE` ist im Code standardmäßig `1`, `studio/config.py`). |
+| Facecam-Erkennung | Funktioniert als Heuristik | `studio/facecam.py`: stehende Kanten plus ruhiges Bildinneres, optional ein JPEG an die eingestellte KI. Getestet mit synthetischem Bild (`tests/test_facecam.py`). Kein Gesichtserkennungsmodell. Unsichere Funde werden verworfen. |
+| Discord-Webhooks | Funktioniert, wenn konfiguriert | `studio/discord_clips.py`. Drei URLs: `DISCORD_CLIPS_WEBHOOK_URL`, `DISCORD_LIVE_WEBHOOK_URL`, `DISCORD_STATUS_WEBHOOK_URL`. Leer heißt aus. Versand im Hintergrund, ein Eintrag pro Clip, höchstens drei Versuche. Nur HTTPS auf `discord.com`. |
+| Buffer-Integration für TikTok-Entwürfe | Funktioniert bis zum Entwurf | `studio/buffer.py`, GraphQL an `api.buffer.com`, `saveToDraft: true`. Kein automatisches Veröffentlichen. Hetzner setzt `PEAKCUT_DRAFT_ONLY=1`. Watchlist-Clips laufen über `studio/watchlist.py` `export_round`, nach Qualitätsprüfung. Der Videolink ist öffentlich, solange der Entwurf diese Version meint (`/pub/buffer/`). |
+| Ressourcenprofil für den kleinen Server | Umgesetzt, auf der Zielhardware nicht nachgemessen | `studio/load.py` bremst bei CPU, freiem RAM und Platte. Hetzner-Limits: App 1,5 vCPU / 2816 MiB, DB 0,3 / 384 MiB, Caddy 0,15 / 96 MiB, 12 GB freie Reserve, Rohdateien 168 Stunden, Ausgabe 24 fps, ein ASR-Thread, ein Encoder-Thread. |
+| Umfangreiche Tests | Funktioniert | `tests/run.py`, 28 Gruppen. Lokal auf diesem Commit: 698 bestanden, 0 fehlgeschlagen. Details unten. |
+
+## Fokus
+
+### Virale Momente
+
+Heute gibt es keine eigene Viralitäts- oder Spielmodell-Bewertung. Die Signale sind:
+
+| Signal | Stand | Ort |
+|---|---|---|
+| Lautstärke | Aktiv, alle Plattformen. RMS in dB pro Sekunde. Ein Sprung ist 60 % über dem Mittel der letzten drei Minuten und mindestens ein fester Pegel (`JUMP = 0.6`, `cur >= 0.035`). | `studio/live.py` `_watch_spikes`, `studio/media.py` `loudness_per_second`, `studio/brain.py` `loud_zscore` |
+| Twitch-Chat | Aktiv, nur Twitch, anonym über IRC `justinfan` auf Port 6697. Gezählt werden Personen, wenn die Namen lesbar sind, sonst Nachrichten. | `studio/live.py` `_chat`, `_watch_spikes` |
+| YouTube- und Kick-Chat | Fehlt | — |
+| Zuschauerzahl | Wird bei Twitch, Kick und YouTube gelesen und danach verworfen. Sie geht nicht in `selection.score`. | `studio/profiles.py` `live_now`; `studio/watchlist.py` `_observation` speichert sie nicht |
+| Twitch-Clips, Marker, Helix | Fehlt | Manuell nur die Wörter „clip it/that“ und die Trigger-Wörter des Creators, und nur wenn ein Transkript entsteht |
+| KI-Score | Aktiv, wenn ein Key gesetzt ist. VOD: Fenster über das Transkript, Score 0–100. Live-Talk: zwei getrennte Richter (Wörter, dann Lautstärke/Chat). Gaming-Live: Bildstreifen nach einem Sprung, Schwelle `min_score` (Creator-Standard 80, Launch-Beispiel in `GAMING.md` 65). | `studio/brain.py`, `studio/candidates.py` |
+| Bild und Bewegung | Stichprobe, kein Dauerblick. Facecam einmal pro Video. Ad-Pausen über `studio/quality.py` `static_ranges`, nur wenn `PEAKCUT_SKIP_STATIC=1`. | `studio/facecam.py`, `studio/quality.py`, `studio/jobs.py` |
+| Spielkontext | 24 Spiele als Textliste, darunter GTA VI. Tags und ein Zusatz im Prompt. Kein Wissen über Missionen, Kills oder die Karte. | `studio/games.py` `GAMES` |
+
+Watchlist-Punkte (`studio/selection.py`): Priorität A/B/C = 30/15/0, bestätigte GTA-VI-Kategorie +30, nur Titel +10, Warten bis +60, Abzug für bereits aufgenommene Minuten und fertige Clips. Ab drei Stunden Wartezeit kommt der älteste Kandidat vor dem höheren Punktwert. Wechsel bei einem Platz: mindestens 20 Minuten Aufnahme, 10 Minuten Pause, nach 60 Minuten oder bei 25 Punkten Vorsprung über zwei Prüfungen.
+
+Im Gaming-Pfad (`studio/live.py` `_transcribe_step`) wird anstehendes Audio verworfen, sobald ein Spiel oder die Watchlist erkannt ist. Wörter, „clip that“ und die Trigger-Wörter laufen dort nicht. Highlights kommen aus Lautstärke, Twitch-Chat und einer Bildprüfung. Ohne KI-Key entfällt die Bildprüfung; ein reiner Lautstärkefund bleibt unter der Qualitätsgrenze für Buffer (`studio/quality.py` `gameplay_issue`).
+
+`ai_only_on_spike` schiebt die planmäßige KI-Frage auf bis zu 10 Minuten (`QUIET_MAX = 600`). Ruhige Momente ohne Sprung fallen durch. Pull Request [#9](https://github.com/drerie222/peakcut/pull/9) will genau das ergänzen und ist nicht gemergt.
+
+Tote oder unbenutzte Stellen: `Session._chat_spike` wird nirgends aufgerufen, `GAMING.md` beschreibt sie trotzdem. `auto_jump_pct` wird gespeichert (`studio/creators.py`), die Schwelle im Code bleibt 60 %. `brain.find_live_clips` hat keinen Aufrufer.
+
+### Videoqualität
+
+| | Ist-Zustand |
+|---|---|
+| Ausgabe | 1080×1920. Standard 30 fps, Hetzner-Profil 24 fps (`PEAKCUT_OUT_FPS`). |
+| Bild | `libx264`, CRF 21, Preset `veryfast`, yuv420p. Optional `h264_qsv` nur wenn `PEAKCUT_LOW_RESOURCE` aus ist und die Probe klappt. Kein NVENC, kein VAAPI. |
+| Ton | AAC 160 kbit/s, 48 kHz, ein Durchgang `loudnorm=I=-14:TP=-1.5:LRA=11`. |
+| Aufnahme | Bis 1080p60, Stream-Copy, bei Verbindungsfehlern runter bis 720p oder 480p. Die Analyse dekodiert extra nach 16 kHz mono. |
+| Layouts | `full_gameplay` (Standard für erkanntes Gaming und die Watchlist), `gameplay` (unscharfer Rand plus Facecam), `blur`, `zoom`, `crop`. `studio/render.py` `choose_layout`. |
+| Facecam im TikTok-Layout | Eigene Fläche über dem Spiel. Eine bereits eingebrannte Kamera bleibt im Spielbild zusätzlich sichtbar (`docs/FULL_GAMEPLAY_TIKTOK.md`). |
+| Schnitt | Schwarzer Anfang wird gesucht. Clips in stehenden Stellen können verworfen werden. Gaming-Entwürfe brauchen sichtbare Bewegung und einen belegten Höhepunkt. |
+
+Das ist ein brauchbarer CPU-Export, kein zweiter Schnitt mit hohem Preset und kein echtes Reframing der Aktion im Spiel. Die Qualitätsbeispiele in `docs/examples/` sind synthetisch.
+
+### Untertitel
+
+Untertitel gibt es, wortweise, eingebrannt.
+
+- Engine: sherpa-onnx, Modell `sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8` lokal auf der CPU (`studio/transcribe.py`). Optional ein zweiter Rechner mit NVIDIA nur für die Erkennung (`studio/asr_worker.py`, `deploy/gpu/`).
+- Stile: bounce, hype, clean. Schrift Anton, Archivo Black, Poppins. ASS-Datei, ffmpeg-Filter `ass` (`studio/render.py` `build_ass`).
+- Andere Schriften als Latein: Hindi und Urdu werden nach Latein umgesetzt (`studio/roman.py`), sonstige nicht lateinische Wörter fallen weg, wenn sie nicht zeichnbar sind.
+- Gaming und Watchlist: `studio/speaker.py` `captions` transkribiert nur eine bestätigte isolierte Mikrofonspur (Audiospur 2 bis 8). Gemischter Ton bekommt keine Sprecher-Untertitel und kein Zitat im Hook. `docs/OPERATIONS.md` begründet das mit einem synthetischen Mischtest: Parakeet kann die beiden Stimmen in einer Spur nicht einer Person zuordnen.
+- YouTube-VODs können das Plattform-Transkript zum Finden der Stelle nutzen (`PEAKCUT_YT_TRANSCRIPT`). Für Gaming gilt das nicht als Sprecher-Nachweis.
+
+Für die meisten öffentlichen Streams bleiben die Gaming-Clips deshalb ohne Untertitel. Der Hook kann trotzdem als kurze Beschreibung über dem Bild stehen.
+
+### Automatisierung
+
+Ablauf, wenn ein Watchlist-Kanal an ist und ein Key gesetzt ist:
+
+1. Alle zwei Minuten Live-Status. Score wählt den nächsten Kanal. Ein fehlgeschlagener Start darf dreimal pro Sendung, mit wachsender Pause.
+2. Aufnahme, Lautstärke, bei Twitch Chat. Ein Sprung legt einen Kandidaten ab (Hardlinks, höchstens 16 offen, 30 Stunden).
+3. Bild-KI bewertet den Streifen. Annahme hängt an `min_score`, Abstand und `live_per_hour` (Standard 4).
+4. Render in der Live-Warteschlange, höchstens 4 wartende Live-Renders.
+5. Discord, sobald ein Webhook gesetzt ist.
+6. Buffer-Entwurf nur für einen Admin, mit `watch_buffer`, Key, Kanal-ID und bestandener Prüfung. Bis zu drei Versuche bei 429/503.
+
+Wiederaufnahme nach Neustart: `studio/live.py` `recover`, `studio/jobs.py` `_pick_up_after_restart`. Volle Platte stoppt neue Aufnahmen und neue Renders (`studio/load.py`, `studio/storage.py`). Roh-`.ts` werden im Hetzner-Profil nach 168 Stunden gelöscht. Fertige MP4s, Cover und Transkripte bleiben, bis jemand sie im Dashboard löscht.
+
+Was nicht von allein läuft:
+
+- Kanäle starten aus. Jemand muss sie einschalten und das Recht dazu haben.
+- Watchlist-Clips überspringen `studio/posting.py` `on_clip_ready`. YouTube, Instagram und TikTok direkt sind für diesen Pfad aus. Das Hetzner-Profil lässt direkte Posts gar nicht zu.
+- Veröffentlichen in TikTok bleibt ein Schritt in Buffer.
+- Ohne KI bleiben semantische Titel und die Bildfreigabe aus. Lautstärke allein reicht für den Entwurf nicht.
+- Ein KI-Kontingent (HTTP 429) hält den Ausschnitt bis zu 30 Stunden für einen neuen Versuch. Es erzeugt keine zusätzliche Kapazität.
+
+### Server-Effizienz
+
+Bewusst knapp für 4 GB: eine Modellkopie, ein Thread, ein Encoder-Thread, eine Aufnahme, eine Analyse- und Render-Spur, keine Container-Swap-Datei, Logs 10 MB × 3. `OPENBLAS_NUM_THREADS` und `OMP_NUM_THREADS` sind 1.
+
+Die letzten Messungen in `HETZNER.md` und `docs/OPERATIONS.md` stammen aus einem Cloud-Container mit zwei CPUs und 2,75 GiB Adressraum, nicht vom Hetzner-Host: etwa 0,9–1,3 GiB RSS für Parakeet plus Render, Render gröber in der Größenordnung von einer halben bis einer Minute für eine knappe Minute Clip. Gemeinsames Container-RAM, Shared-CPU über Stunden und echte Plattformstreams sind dort als offen markiert. Diese Bestandsaufnahme hat `tests/benchmark_small.py` nicht erneut ausgeführt.
+
+30 gleichzeitige Aufnahmen passen nicht in dieses Profil. Die Watchlist wechselt den einen Platz. Parallel virale Momente auf anderen Kanälen gehen verloren, bis sie an der Reihe sind.
+
+## Tests und Checks
+
+Umgebung dieser Prüfung: Python 3.12.3, ffmpeg 6.1.1, Abhängigkeiten aus `requirements.txt`. `python -m compileall -q studio tests` endete mit Code 0. Es gibt kein Ruff, Flake8, Mypy oder Coverage-Setup. Eine Abdeckungszahl existiert deshalb nicht.
+
+`python tests/run.py` endete mit Code 0. Der Runner zählt Zeilen, die mit `PASS` beginnen. Übersprungene Prüfungen kennt er nicht; im Protokoll stand keine.
+
+| Gruppe | Bestanden |
+|---|---:|
+| permissions | 56 |
+| abuse and limits | 40 |
+| queue under load | 12 |
+| deleting and bulk actions | 17 |
+| big uploads in pieces | 19 |
+| AI services | 26 |
+| no sign-in, and the AI key from the dashboard | 39 |
+| Hindi and Urdu captions in Roman letters | 28 |
+| turning captions off and back on | 16 |
+| connecting YouTube, Instagram and TikTok | 38 |
+| saving TikTok drafts in Buffer | 33 |
+| Discord clip notifications | 33 |
+| gaming watchlist and draft workflow | 34 |
+| gaming clip quality and speaker attribution | 19 |
+| full gameplay TikTok layout and rendering | 25 |
+| 24x7 quotas, capture and recovery | 31 |
+| Hetzner scheduling, resource limits, retention and drafts | 31 |
+| the new-version notice | 20 |
+| no limits by default | 9 |
+| captions never overlap, stuck clips, sentence endings | 20 |
+| ad breaks and frozen screens | 8 |
+| answers that are not quite right | 11 |
+| knowing which game a stream is | 32 |
+| finding the facecam in a gaming stream | 34 |
+| fresh installs: ffmpeg, the speech model, AI errors | 17 |
+| the storage folder: full drive, open, move | 20 |
+| security: visitor address, email addresses, Google sign-in, prompts | 21 |
+| long logs, the machine monitor, failed recordings, admin day totals | 9 |
+| **Summe** | **698 bestanden, 0 fehlgeschlagen, 0 übersprungen** |
+
+Die Gruppe „fresh installs“ hat das Sprachmodell einmal in den Wegwerf-Datenordner geladen und der Runner hat den Ordner danach gelöscht. Buffer, Discord, KI und Plattformen bleiben in der Suite simuliert. Medien sind synthetisch (ffmpeg-Testbilder), keine fremden Streams.
+
+Zwei Browser-Skripte aus `.github/workflows/tests.yml`, gegen lokales HTML mit gemocktem API und System-Chrome, ohne Twitch-Kontakt: `tests/test_twitch_player.cjs` und `tests/test_layout_editor.cjs`, beide Exit-Code 0.
+
+Nebenbei im Protokoll, ohne Fehlschlag: eine Starlette-Warnung, dass `httpx` mit `TestClient` veraltet ist, und eine ncurses-Meldung von ffmpeg, weil die Suite in dieser Umgebung unter tmux lief. Die Discord-Zeile „ran out of attempts“ kommt aus dem Test, der erschöpfte Zustellversuche prüft (`studio/discord_clips.py`).
+
+Ältere Zahlen in `HETZNER.md` (623) und `docs/OPERATIONS.md` (642) sind Stände vor den späteren Tests. Sie sind nicht der heutige Zähler.
+
+Nicht Teil von `tests/run.py` und hier nicht erneut gelaufen: `tests/benchmark_small.py`, `tests/eval_mixed_speech.py`.
+
+## GitHub, Pull Requests, CI
+
+Workflow: `.github/workflows/tests.yml`, „PeakCut tests“, aktiv seit 19. November 2026. Jobs: Suite (Python 3.12, ffmpeg, `compileall`, `tests/run.py`) und Browser (Playwright 1.56.1, die zwei Node-Skripte). Ubuntu 24.04.
+
+| Lauf | Ergebnis | Worauf |
+|---|---|---|
+| [44560615144](https://github.com/drerie222/peakcut/actions/runs/44560615144) | erfolgreich | Push `main` `503c5f6`, 19. November 2026 |
+| [44553867684](https://github.com/drerie222/peakcut/actions/runs/44553867684) | erfolgreich | PR #8 |
+| [44550661496](https://github.com/drerie222/peakcut/actions/runs/44550661496) | erfolgreich | Push `main` nach PR #7 |
+| [44543400318](https://github.com/drerie222/peakcut/actions/runs/44543400318) | erfolgreich | PR #7 |
+| [44543089584](https://github.com/drerie222/peakcut/actions/runs/44543089584) | abgebrochen | älterer Lauf von PR #7, vom nächsten Lauf ersetzt |
+| [44652650153](https://github.com/drerie222/peakcut/actions/runs/44652650153) | erfolgreich | offener PR #9 |
+
+Commit `a920a91` hatte die GitHub-Tests einmal entfernt. Der Workflow oben ist seit PR #7 wieder da. Ältere `main`-Commits haben deshalb keine Actions-Läufe.
+
+| PR | Stand | Inhalt |
+|---|---|---|
+| [#1](https://github.com/drerie222/peakcut/pull/1) | gemergt | CPU-Last und falsche Facecam-Funde |
+| [#2](https://github.com/drerie222/peakcut/pull/2) | offen, nicht gemergt | Discord-Clip-Nachrichten. Dieselbe Richtung ist auf `main` (Commit `34e8eb3` und spätere Live-/Status-Webhooks). Der Branch ist der Stand vom 18. November und damit hinter `main`. |
+| [#3](https://github.com/drerie222/peakcut/pull/3) | gemergt | Buffer-Entwürfe |
+| [#4](https://github.com/drerie222/peakcut/pull/4) | gemergt | Watchlist mit 30 Streamern |
+| [#5](https://github.com/drerie222/peakcut/pull/5) | gemergt | Hetzner-Profil und faire Aufnahme-Wechsel |
+| [#6](https://github.com/drerie222/peakcut/pull/6) | gemergt | Qualitätsprüfung und isolierte Streamersprache |
+| [#7](https://github.com/drerie222/peakcut/pull/7) | gemergt | 24/7-Kontingente, Aufnahme, Wiederaufnahme |
+| [#8](https://github.com/drerie222/peakcut/pull/8) | gemergt | Full Gameplay / TikTok als Standard |
+| [#9](https://github.com/drerie222/peakcut/pull/9) | offen, mergebar, CI grün | Ruhige Gaming-Highlights, planmäßige Bildfenster, KI-Zähler. Der PR-Text nennt 728 Prüfungen. Dieser Lauf hat den Branch nicht selbst ausgeführt. |
+
+## Schwächen
+
+Schweregrade: hoch = verbiegt das Ziel oder kann Daten und Kosten treffen. Mittel = falsches Verhalten oder Betrieb, den man umgehen kann. Niedrig = Pflege, Warnung, toter Code.
+
+| ID | Schwere | Befund |
+|---|---|---|
+| H1 | hoch | Moment-Suche ist ein Sprungdetektor. Ruhige GTA-Szenen, YouTube und Kick ohne Chat, und alles ohne Lautstärke- oder Chat-Sprung fallen aus. Die Zuschauerzahl wird gelesen und nicht benutzt. |
+| H2 | hoch | Ein Aufnahmeplatz und 4 GB RAM können die 30er-Liste nicht parallel bedienen. Fertige Clips haben kein Ablaufdatum. `HETZNER.md` sagt, dass die 80-GB-Platte dadurch vollläuft. Rohdateien schon: 168 Stunden im Profil, sonst nie (`PEAKCUT_RAW_RETENTION_HOURS` Standard 0). |
+| H3 | hoch | Der Gaming-Pfad erzeugt ohne bestätigte Mikrofonspur keine Untertitel. Öffentliche Streams haben diese Spur fast nie. Gleichzeitig wirft derselbe Pfad das Live-Audio weg, also auch „clip that“. |
+| H4 | hoch | Der Weg endet beim Menschen: Buffer-Entwurf, Qualitäts-Sperre, ausgeschaltetes Autopost für Watchlist-Clips. Das schützt vor ungeprüften Posts. Es ist kein autonomer Publisher. Ein KI-Tageslimit kann die Bildfreigabe stundenlang anhalten. |
+| M1 | mittel | `studio/updates.py` sucht neue Commits standardmäßig in `haziqahmedqasmi/peakcut`. `studio/config.py` setzt Repo- und Follow-Link auf dasselbe Upstream-Projekt und ein Instagram-Profil. Der Kommentar in `updates.py` sagt, ein Fork zeige auf sich selbst. Die Konstante tut das nicht. `PEAKCUT_UPDATE_REPO` stellt es beim Start um. |
+| M2 | mittel | `/pub/buffer/{token}.mp4` ist ohne Login abrufbar, solange der Entwurf diese Version meint (`studio/buffer.py`, `studio/server.py`). Das Token ist lang und gehasht gespeichert. Wer die URL hat, hat das Video. Widerruf ist ein eigener Schritt. |
+| M3 | mittel | `PEAKCUT_ACCOUNTS` ist im Code `0`. Das Image lauscht auf `0.0.0.0` (`Dockerfile`). Compose bindet die App an `127.0.0.1` und setzt Anmeldung an; das Hetzner-Profil zusätzlich Registrierung aus. Ein Container ohne dieses Compose, mit Anmeldung aus und offenem Port, ist das ganze Studio samt KI-Key. Der Start warnt davor (`studio/server.py`). |
+| M4 | mittel | `PEAKCUT_TRUST_PROXY=1` und `forwarded_allow_ips="*"` (`Dockerfile`, `studio/server.py`). Hinter Caddy ist das richtig. Liegt Port 8765 direkt im Netz, lässt sich die Adresse für die Ratenbegrenzung fälschen. |
+| M5 | mittel | `GAMING.md` beschreibt `_chat_spike`. Aufgerufen wird `_watch_spikes`. `auto_jump_pct` ändert die Schwelle nicht. `find_live_clips` ist tot. Die Testzahlen in `HETZNER.md` und `docs/OPERATIONS.md` sind alt. |
+| M6 | mittel | Bildcodec ist `veryfast` / CRF 21, Hetzner auf 24 fps, Lautheit in einem Durchgang. Für eine kleine CPU sinnvoll, für „hohe“ Shorts-Qualität knapp. Hardware-Encoding auf dem kleinen Server fehlt, weil keine GPU im Profil ist. |
+| N1 | niedrig | Keine Shell-Injection gefunden: ffmpeg, ffprobe und yt-dlp laufen mit Argumentlisten, ohne `shell=True`. Download-URLs müssen Hosts aus `PEAKCUT_ALLOWED_SITES` sein (YouTube, Twitch, Kick). Job- und Dateinamen sind eng geprüft. |
+| N2 | niedrig | Prompt-Text aus Videos geht durch `brain._safe` (Steuerzeichen, Länge, `<`). Das ist eine Begrenzung, kein vollständiger Schutz vor einem bösartigen Transkript. |
+| N3 | niedrig | PR #2 ist offen, obwohl die Discord-Funktion auf `main` liegt. Ein späteres Mergen des alten Branches wäre ein Konflikt mit dem neueren Stand. |
+| N4 | niedrig | Dependabot-Updates sind auf dem Fork aus. Die Abhängigkeiten sind fest gepinnt (`requirements.txt`), werden aber nicht automatisch auf Sicherheitsstände geprüft. |
+| N5 | niedrig | Die Watchlist enthält große, fremde Kanäle. Der Code prüft keine Rechte. Einschalten ist ein manueller Schritt, und `README.md` legt die Rechte beim Betreiber ab. Ein eingeschalteter Kanal ohne Recht ist ein Betriebs- und Rechtsrisiko, kein geheimer Downloader. |
+
+Keine Schlüssel, Webhook-URLs, Passwörter oder Server-Adressen im Git. Die Domain-Beispiele in den Handbüchern sind Platzhalter (`clips.example.org`).
+
+## Was dieser Stand nicht belegt
+
+- Ob der Hetzner-Server läuft, welches Commit dort liegt und wie voll Platte und RAM sind.
+- Ob echte Twitch-, YouTube- oder Kick-Lives in der aktuellen yt-dlp-Version noch aufgehen.
+- Ob Gemini auf echten GTA-Bildern brauchbare Schnitte wählt. Die Tests füttern festgelegte JSON-Antworten.
+- Ob Pull Request #9 die 728 Prüfungen wirklich zählt. Sein Actions-Lauf ist grün; ausgeführt wurde er hier nicht.
+- Der Abstand zu Upstream über die Update-URL hinaus. Ein voller Abgleich der beiden `main`-Branches war nicht Teil dieser Prüfung.
