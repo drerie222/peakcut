@@ -304,6 +304,10 @@ LIVE_CANDIDATE_HOURS = max(1, float(env("PEAKCUT_LIVE_CANDIDATE_HOURS", "30")))
 # The interval is the shortest gap between those calls. Local still-picture checks do not count.
 QUIET_REVIEW_INTERVAL = max(60, int(env("PEAKCUT_QUIET_REVIEW_INTERVAL", "600")))
 QUIET_REVIEWS_PER_HOUR = max(0, int(env("PEAKCUT_QUIET_REVIEWS_PER_HOUR", "6")))
+# On a gaming or watchlist stream, listen for "clip that" and the creator's trigger phrases with the
+# speech model already on this machine. The words are thrown away afterwards, so game audio never becomes
+# subtitles or a quote. 0 turns that listening off and drops the audio the way it did before.
+GAMING_TRIGGERS = env("PEAKCUT_GAMING_TRIGGERS", "1") != "0"
 AI_PROVIDER = env("PEAKCUT_AI_PROVIDER", "gemini").strip().lower()            # gemini, openai, xai, groq, openrouter, anthropic, ollama, custom
 AI_MODELS = [m.strip() for m in env("PEAKCUT_AI_MODELS", "").split(",") if m.strip()]   # tried in this order
 AI_BASE_URL = env("PEAKCUT_AI_BASE_URL", "").rstrip("/")                      # only for "custom", or to override a provider's address

@@ -43,12 +43,6 @@ Pick up to {n} moments that would work as standalone clips for someone who has n
 funny moments, fails, clutch plays, rage, shock, hot takes, or a short story with a payoff.
 """
 
-LIVE_NOTE = """
-This is a LIVE stream and the transcript is only the last few minutes, ending at {now:.0f} seconds.
-If a moment is still unfolding at the very end, leave it out; you will see it again in the next check.
-Most checks should return []. Only return a moment you would stop scrolling for.
-"""
-
 RULES = """
 Rules:
 - Each clip is {min_len} to {max_len} seconds. Use the [seconds] values for start and end.
@@ -338,25 +332,6 @@ def find_clips(words, db, duration, title="", uploader="", max_clips=6, min_len=
             break
     clips.sort(key=lambda c: c["start"])
     return clips, {"model": used_model, "tokens": tokens, "note": note}
-
-
-def find_live_clips(words, z, now, chat=None, title="", uploader="", min_len=15, max_len=60, existing=(), game=None):
-    """One live check over the recent transcript. Returns (clips, tokens_used)."""
-    lines = make_lines(words, z, chat)
-    if len(lines) < 3:
-        return [], 0
-    prompt = (HEAD.format(title=_safe(title) or "unknown", uploader=_safe(uploader) or "unknown", n=2)
-              + _game_rules(game)
-              + LIVE_NOTE.format(now=now)
-              + RULES.format(min_len=min_len, max_len=max_len, transcript=_fmt(lines)))
-    out, _model, spent = ask_ai(prompt, purpose="Live check")
-    clips = []
-    for c in sorted((c for c in out if isinstance(c, dict)), key=lambda c: -_num(c.get("score"))):
-        s, e = _snap(c, lines, words, min_len, max_len, now)
-        if e - s < min_len - 1 or _overlaps(s, e, list(existing) + clips):
-            continue
-        clips.append(_tidy(c, s, e, game))
-    return clips, spent
 
 
 def describe(text, title="", uploader="", game=None, timeout=None):

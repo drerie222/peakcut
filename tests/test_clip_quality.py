@@ -172,10 +172,13 @@ def test_selection_and_export(job, clip):
     configured = creators.create({"name": "Fixture", "layout": "gameplay", "game_mic_track": "2"})
     recorded = jobs.create({"type": "live", "name": "GTA VI"}, {}, enqueue=False, creator=configured["id"], kind="live")
     session = live.Session(recorded, configured)
-    session.pending.extend(bytes(live.SR * 2))
-    with patch.object(transcribe, "transcribe") as asr, patch.object(session, "_triggers") as trigger:
-        check("live mixed audio only advances the clock and cannot trigger clips by quoting a character",
-              session._transcribe_step() and session.t_done == 1 and not asr.called and not trigger.called)
+    session.pending.extend(bytes(live.SR * 8 * 2))
+    heard = [{"w": "Getaway", "s": 0.4, "e": 0.9}]
+    with patch.object(transcribe, "transcribe_here", return_value=heard) as local, \
+            patch.object(transcribe, "transcribe", side_effect=AssertionError("gaming audio must stay on this machine")):
+        check("live mixed audio is heard only for trigger phrases, and a character line is not kept or clipped",
+              session._transcribe_step() and session.t_done > 0 and local.called and not session.words
+              and not session.manual and not session.said and not (session.dir / "words.json").exists())
     session.manual.append({"start": 0, "end": 1})
     session.words = [{"w": "Getaway", "s": 0.1, "e": 0.5}]
     with patch.object(brain, "describe") as describe, patch.object(session, "_add_clip") as add:

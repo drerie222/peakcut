@@ -258,6 +258,30 @@ def heavy_work(*, writes_video=False):
         time.sleep(1)
 
 
+@contextmanager
+def try_heavy():
+    """The heavy lane when it is free this instant.
+
+    Live trigger listening uses this so a recording does not wait behind a render, and so it does not
+    run beside one on a two-core machine. The caller checks the flag: False means skip this piece.
+    """
+    if getattr(_working, "active", False) or not config.LOW_RESOURCE:
+        yield True
+        return
+    if busy():
+        yield False
+        return
+    if not _cpu_slot.acquire(blocking=False):
+        yield False
+        return
+    _working.active = True
+    try:
+        yield True
+    finally:
+        _working.active = False
+        _cpu_slot.release()
+
+
 def serial_work(fn):
     @wraps(fn)
     def run(*args, **kwargs):

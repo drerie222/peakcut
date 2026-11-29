@@ -1,6 +1,6 @@
 # PeakCut-Roadmap
 
-Stand: 28. November 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster und, auf diesem Branch, Aufbewahrung, Plattenbremse und zwei Aufnahmeplätze.
+Stand: 29. November 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster, Aufbewahrung, die Plattenbremse, zwei Aufnahmeplätze, das Schließen von Pull Request #2 und die lokalen Trigger-Wörter im Gaming-Pfad.
 
 Jede Zeile ist eine Aufgabe zum Abhaken. Aufwand meint den Umfang der Änderung, keine Kalenderdauer.
 
@@ -34,12 +34,12 @@ Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen ec
   - Kosten: keine
   - Server: nein
 
-- [ ] **`brain.find_live_clips` entfernen oder anschließen.** Die Funktion hat keinen Aufrufer (`M5`). Der Rest der alten Zeile zu toten Schaltern und Testzahlen ist in Pull Request #11 erledigt.
+- [x] **`brain.find_live_clips` entfernt.** Die Funktion hatte keinen Aufrufer (`M5`). Sie schickt ein Transkript an die KI und würde daraus Zitate und Hooks bauen. Das gehört nicht zum lokalen Trigger, der die Wörter gerade nicht behält. Der Rest der alten Zeile zu toten Schaltern und Testzahlen ist in Pull Request #11 erledigt.
   - Aufwand: klein
   - Kosten: keine
   - Server: nein
 
-- [ ] **Pull Request #2 schließen, nicht mergen.** Die Discord-Nachrichten sind auf `main`. Der offene Branch ist der Stand vom 18. November (`N3`).
+- [x] **Pull Request #2 schließen, nicht mergen.** Geschlossen am 28. November 2026, nicht gemergt. Die Discord-Nachrichten sind auf `main`. Der Branch bleibt der Stand vom 18. November (`N3`).
   - Aufwand: klein, nur GitHub
   - Kosten: keine
   - Server: nein
@@ -56,10 +56,10 @@ Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen ec
   - Kosten: keine, solange kein zusätzlicher Diarisierungsdienst dazukommt
   - Server: nein
 
-- [ ] **Live-Transkript im Gaming-Pfad nur für Trigger behalten.** Heute wirft `_transcribe_step` das Audio weg, damit Spielton nicht als Streamer-Text gilt. Dadurch sterben auch „clip that“ und die Trigger-Wörter (`H3`). Ein schmaler Weg: Trigger-Wörter lokal erkennen und einen Kandidaten öffnen, die Wörter aber nicht als Untertitel und nicht als Zitat speichern.
+- [x] **Live-Transkript im Gaming-Pfad nur für Trigger behalten.** Erledigt in diesem Stand. `_transcribe_step` hört auf Gaming- und Watchlist-Aufnahmen „clip that“, „clip it“ und die Trigger-Wörter des Creators mit dem Sprachmodell, das schon auf dieser Maschine liegt (`PEAKCUT_GAMING_TRIGGERS`, Standard an). Ein Treffer öffnet einen Clip um diesen Moment. Die Wörter werden nicht gespeichert und nicht als Untertitel, Zitat oder Hook benutzt. Dieselbe eine Modellkopie wird wiederverwendet; ist sie belegt, wird keine zweite gestartet. Liegt das Audio weiter als ein kurzes Fenster zurück, wird der ältere Rest übersprungen, damit die Aufnahme nicht wegen des Rückstands stoppt. Dieselbe 45-Sekunden-Pause und die Grenze von drei wartenden Clips gelten weiter. `0` schaltet das Hören aus und verwirft das Audio wie zuvor (`H3`).
   - Aufwand: mittel
-  - Kosten: etwas CPU auf dem einen ASR-Thread. Kein neuer Dienst
-  - Server: nein. Auf 4 GB gegen die bestehende eine Modellkopie prüfen
+  - Kosten: etwas CPU auf dem einen ASR-Thread. Kein neuer Dienst, kein zusätzlicher KI-Aufruf
+  - Server: nein. Die eine Modellkopie auf 4 GB bleibt die einzige
 
 - [ ] **Qualitätsstufe, wenn die CPU Luft hat.** Heute immer `veryfast`, CRF 21, ein Lautheitsdurchgang, im Hetzner-Profil 24 fps (`M6`). Erst messen (`tests/benchmark_small.py` auf einer Kopie der Server-Limits), dann höchstens das Preset oder einen zweiten Lautheitsdurchgang anbieten, wenn `load.busy()` falsch ist. Die 24 fps auf dem kleinen Server nicht nebenbei anheben.
   - Aufwand: mittel

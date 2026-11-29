@@ -35,6 +35,8 @@ services:
       PEAKCUT_REQUEST_THREADS: "12"
       PEAKCUT_ASR_COPIES: "1"
       PEAKCUT_ASR_THREADS: "1"
+      # "clip that" on a gaming stream uses this same one model copy. 0 turns that listening off.
+      PEAKCUT_GAMING_TRIGGERS: "1"
       PEAKCUT_FFMPEG_THREADS: "1"
       PEAKCUT_OUT_FPS: "${PEAKCUT_OUT_FPS:-24}"
       PEAKCUT_MIN_FREE_RAM_GB: "${PEAKCUT_MIN_FREE_RAM_GB:-0.55}"
