@@ -13,7 +13,8 @@ const layouts = {
   gameplay: "Gameplay + facecam (blurred fill)",
 };
 const clip = { id:"clip01", title:"The last corner", hook:"THE LAST CORNER", description:"",
-  start:0, end:9, score:92, version:1, status:"done", layout:"gameplay", style:"clean", file:"clip.mp4", cover:"clip.jpg" };
+  start:0, end:9, score:92, version:1, status:"done", layout:"gameplay", style:"clean", file:"clip.mp4", cover:"clip.jpg",
+  speech_source:"mixed", audio_source:"programme" };
 const job = { id:"synthetic-job", kind:"video", status:"done", title:"Synthetic race", created:1,
   duration:9, source:{ name:"Synthetic race", type:"file" }, clips:[clip], options:{layout:"gameplay"} };
 
@@ -42,6 +43,8 @@ const job = { id:"synthetic-job", kind:"video", status:"done", title:"Synthetic 
     });
     await page.goto(site + "/app/videos");
     await page.getByRole("button", {name:"Open clip: The last corner"}).click();
+    await page.getByText("The clip keeps the original live audio.").waitFor();
+    await page.getByText("those voices cannot be told apart").waitFor();
     const picker = page.getByRole("combobox", {name:"Layout"});
     assert.equal(await picker.inputValue(), "gameplay");
     assert.deepEqual(await picker.locator("option").allTextContents(), Object.values(layouts));

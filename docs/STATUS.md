@@ -1,6 +1,6 @@
 # PeakCut-Bestandsaufnahme
 
-Stand: 29. November 2026. Geprüft wurde `main` bei Commit `0248034` (*Expire finished clips and record the two strongest streams*, 28. November 2026). Darauf liegen die Update-Prüfung (`d0a5884`), die ruhigen Bildfenster (`76438cb`), Aufbewahrung, die Plattenbremse und zwei Aufnahmeplätze. Gesprochene Trigger auf Gaming- und Watchlist-Streams werden lokal erkannt und nicht als Transkript behalten. Der übrige Text beschreibt den Stand davor, soweit die folgenden Absätze ihn nicht nachziehen. Diese Datei beschreibt keinen laufenden Produktionsserver: es wurde keine Verbindung zu Hetzner aufgebaut, kein echtes Secret benutzt und nichts veröffentlicht.
+Stand: 29. November 2026. Geprüft wurde `main` bei Commit `77059f4` (*Hear spoken trigger phrases on gaming streams without keeping the words*, 29. November 2026). Darauf liegen die Update-Prüfung, die ruhigen Bildfenster, Aufbewahrung, die Plattenbremse, zwei Aufnahmeplätze und die gesprochenen Trigger. Ein Gaming-Clip mit nur einer gemischten Spur behält diesen Live-Ton und bekommt daraus keine Untertitel. Der übrige Text beschreibt den Stand davor, soweit die folgenden Absätze ihn nicht nachziehen. Diese Datei beschreibt keinen laufenden Produktionsserver: es wurde keine Verbindung zu Hetzner aufgebaut, kein echtes Secret benutzt und nichts veröffentlicht.
 
 Die jüngeren Betriebshandbücher in diesem Repo sind Deutsch (`HETZNER.md`, `docs/OPERATIONS.md`). README, `GAMING.md` und `DEPLOY.md` sind Englisch. Diese Bestandsaufnahme ist deshalb Deutsch.
 
@@ -38,7 +38,7 @@ Die Gaming-, Hetzner-, Buffer- und Discord-Arbeit liegt in den Fork-Commits ab d
 | Discord-Webhooks | Funktioniert, wenn konfiguriert | `studio/discord_clips.py`. Drei URLs: `DISCORD_CLIPS_WEBHOOK_URL`, `DISCORD_LIVE_WEBHOOK_URL`, `DISCORD_STATUS_WEBHOOK_URL`. Leer heißt aus. Versand im Hintergrund, ein Eintrag pro Clip, höchstens drei Versuche. Nur HTTPS auf `discord.com`. |
 | Buffer-Integration für TikTok-Entwürfe | Funktioniert bis zum Entwurf | `studio/buffer.py`, GraphQL an `api.buffer.com`, `saveToDraft: true`. Kein automatisches Veröffentlichen. Hetzner setzt `PEAKCUT_DRAFT_ONLY=1`. Watchlist-Clips laufen über `studio/watchlist.py` `export_round`, nach Qualitätsprüfung. Der Videolink ist öffentlich, solange der Entwurf diese Version meint (`/pub/buffer/`). |
 | Ressourcenprofil für den kleinen Server | Umgesetzt, Aufnahme synthetisch gemessen | `studio/load.py` bremst bei CPU, freiem RAM und Platte. Hetzner-Limits: App 1,5 vCPU / 2816 MiB, DB 0,3 / 384 MiB, Caddy 0,15 / 96 MiB, 12 GB harte Reserve, zweite Aufnahme pausiert unter 16 GB frei, Rohdateien 168 Stunden, fertige Clips 14 Tage, Prüfung und Entwürfe 30 Tage, Ordnerbudget 40 GB, Ausgabe 24 fps, ein ASR-Thread, ein Encoder-Thread. Die Messung von zwei Stream-Kopien plus einem Render steht in `HETZNER.md`. Sie lief auf zwei CPUs mit synthetischem Material, nicht auf dem Hetzner-Host. |
-| Umfangreiche Tests | Funktioniert | `tests/run.py`. Auf `503c5f6`: 28 Gruppen, 698 bestanden. Nach #11: 29 Gruppen, 737. Mit den ruhigen Bildfenstern: 30 Gruppen, 765. Mit Aufbewahrung und zwei Plätzen: 30 Gruppen, 788. Dieser Stand: 31 Gruppen, 835 bestanden, 0 fehlgeschlagen. Details unten. |
+| Umfangreiche Tests | Funktioniert | `tests/run.py`. Auf `503c5f6`: 28 Gruppen, 698 bestanden. Nach #11: 29 Gruppen, 737. Mit den ruhigen Bildfenstern: 30 Gruppen, 765. Mit Aufbewahrung und zwei Plätzen: 30 Gruppen, 788. Mit den Trigger-Wörtern: 31 Gruppen, 835. Dieser Stand: 32 Gruppen, 846 bestanden, 0 fehlgeschlagen. Details unten. |
 
 ## Fokus
 
@@ -60,7 +60,7 @@ Heute gibt es keine eigene Viralitäts- oder Spielmodell-Bewertung. Die Signale 
 
 Watchlist-Punkte (`studio/selection.py`): Priorität A/B/C = 30/15/0, Zuschauer höchstens +12, bestätigte GTA-VI-Kategorie +30, nur Titel +10, Warten bis +60, Abzug für bereits aufgenommene Minuten und fertige Clips. Ab drei Stunden Wartezeit kommt der älteste Kandidat vor dem höheren Punktwert. Wechsel des schwächsten Platzes: mindestens 20 Minuten Aufnahme, 10 Minuten Pause, nach 60 Minuten oder bei 25 Punkten Vorsprung über zwei Prüfungen.
 
-Im Gaming-Pfad (`studio/live.py` `_transcribe_step`) wird das gemischte Audio nicht als Streamer-Text behalten, sobald ein Spiel, die Watchlist oder ein geschütztes Layout erkannt ist. `PEAKCUT_GAMING_TRIGGERS` (Standard an) lässt dasselbe Audio vorher durch das eine lokale Sprachmodell laufen. „clip that“, „clip it“ und die Trigger-Wörter des Creators öffnen einen Clip um diesen Moment, mit leerem Hook und ohne Untertitel aus diesem Ton. Die Wörter landen nicht in `words.json`, nicht in der Live-Karte und nicht im Zitat. Ist die eine Modellkopie belegt, wird keine zweite gestartet. Liegt mehr als etwa 24 Sekunden Audio an, wird der ältere Rest übersprungen, damit die Aufnahme nicht wegen des Rückstands stoppt. Dieselbe Pause von 45 Sekunden und höchstens drei wartende Clips verhindern eine Serie aus einem Ruf. `0` verwirft das Audio wieder ungehört. Highlights kommen weiter aus Lautstärke, Twitch-Chat und einer Bildprüfung. Ohne KI-Key entfällt die Bildprüfung; ein reiner Lautstärkefund bleibt unter der Qualitätsgrenze für Buffer (`studio/quality.py` `gameplay_issue`). Ein Clip nur aus einem Trigger hat den Score 0 und wird nicht automatisch veröffentlicht.
+Im Gaming-Pfad (`studio/live.py` `_transcribe_step`) wird das gemischte Audio nicht als Streamer-Text behalten, sobald ein Spiel, die Watchlist oder ein geschütztes Layout erkannt ist. Der gerenderte Clip spielt dieses Audio trotzdem. `PEAKCUT_GAMING_TRIGGERS` (Standard an) lässt dasselbe Audio vorher durch das eine lokale Sprachmodell laufen. „clip that“, „clip it“ und die Trigger-Wörter des Creators öffnen einen Clip um diesen Moment, mit leerem Hook und ohne Untertitel aus diesem Ton. Die Wörter landen nicht in `words.json`, nicht in der Live-Karte und nicht im Zitat. Ist die eine Modellkopie belegt, wird keine zweite gestartet. Liegt mehr als etwa 24 Sekunden Audio an, wird der ältere Rest übersprungen, damit die Aufnahme nicht wegen des Rückstands stoppt. Dieselbe Pause von 45 Sekunden und höchstens drei wartende Clips verhindern eine Serie aus einem Ruf. `0` verwirft das Audio wieder ungehört. Highlights kommen weiter aus Lautstärke, Twitch-Chat und einer Bildprüfung. Ohne KI-Key entfällt die Bildprüfung; ein reiner Lautstärkefund bleibt unter der Qualitätsgrenze für Buffer (`studio/quality.py` `gameplay_issue`). Ein Clip nur aus einem Trigger hat den Score 0 und wird nicht automatisch veröffentlicht.
 
 `ai_only_on_spike` schiebt die planmäßige Wort-Frage auf bis zu 10 Minuten (`QUIET_MAX = 600`). Im Gaming-Pfad gibt es diese Wort-Frage ohnehin nicht. Ruhige Stellen ohne Sprung gehen über die Bildfenster oben, nicht über die Wort-Richter. Ein stilles oder übersehenes Stück zwischen zwei Fenstern bleibt unsichtbar. Pull Request [#9](https://github.com/drerie222/peakcut/pull/9) wollte dasselbe Loch schließen, zählt die Extra-Aufrufe aber zusammen mit Sprung, Facecam und Talk, und lässt ein volles Kontingent bis zu einer Stunde liegen. Der ist nicht gemergt.
 
@@ -87,10 +87,10 @@ Untertitel gibt es, wortweise, eingebrannt.
 - Engine: sherpa-onnx, Modell `sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8` lokal auf der CPU (`studio/transcribe.py`). Optional ein zweiter Rechner mit NVIDIA nur für die Erkennung (`studio/asr_worker.py`, `deploy/gpu/`).
 - Stile: bounce, hype, clean. Schrift Anton, Archivo Black, Poppins. ASS-Datei, ffmpeg-Filter `ass` (`studio/render.py` `build_ass`).
 - Andere Schriften als Latein: Hindi und Urdu werden nach Latein umgesetzt (`studio/roman.py`), sonstige nicht lateinische Wörter fallen weg, wenn sie nicht zeichnbar sind.
-- Gaming und Watchlist: `studio/speaker.py` `captions` transkribiert nur eine bestätigte isolierte Mikrofonspur (Audiospur 2 bis 8). Gemischter Ton bekommt keine Sprecher-Untertitel und kein Zitat im Hook. `docs/OPERATIONS.md` begründet das mit einem synthetischen Mischtest: Parakeet kann die beiden Stimmen in einer Spur nicht einer Person zuordnen.
+- Gaming und Watchlist: `studio/speaker.py` `captions` transkribiert nur eine bestätigte isolierte Mikrofonspur (Audiospur 2 bis 8). Der fertige Clip spielt immer die erste Audiospur, den Live-Mix (`studio/render.py` `soundtrack_args`). Die Mikrofonspur ersetzt diesen Ton nicht. Fehlt sie, bleiben die Untertitel leer (`mic_unavailable`) und der Mix hörbar. Gemischter Ton bekommt keine Sprecher-Untertitel und kein Zitat im Hook. `docs/OPERATIONS.md` begründet das mit einem synthetischen Mischtest: ein Seitensignal gibt es bei mittiger Mischung nicht, eine einzelne Spielfigur klingt wie eine einzelne Stimme, und Parakeet schreibt beide Sätze in einen. Der Editor sagt, dass der Ton da ist und die Zeile aus bleibt.
 - YouTube-VODs können das Plattform-Transkript zum Finden der Stelle nutzen (`PEAKCUT_YT_TRANSCRIPT`). Für Gaming gilt das nicht als Sprecher-Nachweis.
 
-Für die meisten öffentlichen Streams bleiben die Gaming-Clips deshalb ohne Untertitel. Der Hook kann trotzdem als kurze Beschreibung über dem Bild stehen.
+Für die meisten öffentlichen Streams bleiben die Gaming-Clips deshalb ohne Untertitel. Sie sind nicht stumm: der Live-Mix ist die Tonspur. Der Hook kann trotzdem als kurze Beschreibung über dem Bild stehen. Der Editor nennt den Grund.
 
 ### Automatisierung
 
@@ -125,7 +125,7 @@ Die letzten Messungen in `HETZNER.md` und `docs/OPERATIONS.md` stammen aus einem
 
 Umgebung dieser Prüfung: Python 3.12.3, ffmpeg 6.1.1, Abhängigkeiten aus `requirements.txt`. `python -m compileall -q studio tests` endete mit Code 0. Es gibt kein Ruff, Flake8, Mypy oder Coverage-Setup. Eine Abdeckungszahl existiert deshalb nicht.
 
-`python tests/run.py` endete auf `503c5f6` mit Code 0, 698 bestandene Prüfungen in 28 Gruppen. Der Runner zählt Zeilen, die mit `PASS` beginnen. Übersprungene Prüfungen kennt er nicht; im Protokoll stand keine. Pull Request #11: 737 bestanden, 29 Gruppen. Mit den ruhigen Bildfenstern: 765, 30 Gruppen. Dieser Branch, Python 3.12.3 und ffmpeg 6.1.1: 788 bestanden, 0 fehlgeschlagen, 30 Gruppen. Neu gegenüber 765 ist die Hetzner-Gruppe (54 statt 31). Die übrigen Zähler sind dieselben.
+`python tests/run.py` endete auf `503c5f6` mit Code 0, 698 bestandene Prüfungen in 28 Gruppen. Der Runner zählt Zeilen, die mit `PASS` beginnen. Übersprungene Prüfungen kennt er nicht; im Protokoll stand keine. Pull Request #11: 737 bestanden, 29 Gruppen. Mit den ruhigen Bildfenstern: 765, 30 Gruppen. Mit Aufbewahrung und zwei Plätzen: 788, 30 Gruppen. Mit den Trigger-Wörtern: 835, 31 Gruppen. Dieser Branch, Python 3.12.3 und ffmpeg 6.1.1: 846 bestanden, 0 fehlgeschlagen, 32 Gruppen. Neu gegenüber 835 sind zwei Prüfungen in der Qualitätsgruppe (21 statt 19) und die Gruppe zum gemischten Ton (9). Die übrigen Zähler sind dieselben.
 
 | Gruppe | Bestanden |
 |---|---:|
@@ -142,7 +142,8 @@ Umgebung dieser Prüfung: Python 3.12.3, ffmpeg 6.1.1, Abhängigkeiten aus `requ
 | saving TikTok drafts in Buffer | 33 |
 | Discord clip notifications | 33 |
 | gaming watchlist and draft workflow | 34 |
-| gaming clip quality and speaker attribution | 19 |
+| gaming clip quality and speaker attribution | 21 |
+| mixed gaming audio kept, captions withheld | 9 |
 | spoken triggers on a gaming stream | 47 |
 | full gameplay TikTok layout and rendering | 25 |
 | 24x7 quotas, capture and recovery | 31 |
@@ -160,7 +161,7 @@ Umgebung dieser Prüfung: Python 3.12.3, ffmpeg 6.1.1, Abhängigkeiten aus `requ
 | the storage folder: full drive, open, move | 20 |
 | security: visitor address, email addresses, Google sign-in, prompts | 21 |
 | long logs, the machine monitor, failed recordings, admin day totals | 9 |
-| **Summe** | **835 bestanden, 0 fehlgeschlagen, 0 übersprungen** |
+| **Summe** | **846 bestanden, 0 fehlgeschlagen, 0 übersprungen** |
 
 Die Gruppe „fresh installs“ hat das Sprachmodell einmal in den Wegwerf-Datenordner geladen und der Runner hat den Ordner danach gelöscht. Buffer, Discord, KI und Plattformen bleiben in der Suite simuliert. Medien sind synthetisch (ffmpeg-Testbilder), keine fremden Streams.
 
@@ -170,7 +171,7 @@ Nebenbei im Protokoll, ohne Fehlschlag: eine Starlette-Warnung, dass `httpx` mit
 
 `HETZNER.md` und `docs/OPERATIONS.md` nennen keine feste Prüfungszahl mehr. Sie verweisen auf `python tests/run.py`, damit 623 und 642 nicht wieder als aktueller Stand gelesen werden. Die Messwerte zu Zeit und Speicher in `docs/OPERATIONS.md` bleiben die des damaligen Laufs.
 
-Nicht Teil von `tests/run.py` und hier nicht erneut gelaufen: `tests/benchmark_small.py`, `tests/eval_mixed_speech.py`.
+Nicht Teil von `tests/run.py`: `tests/benchmark_small.py` wurde hier nicht erneut ausgeführt. `tests/eval_mixed_speech.py` lief für die Untertitel-Entscheidung auf zwei CPUs (`taskset -c 0,1`). Die Entscheidung selbst transkribiert den Mix nicht. Die beiden synthetischen Renders eines gemischten Clips und eines Clips mit fehlender Mikrofonspur brauchten zusammen 275 MiB RSS. Der Evaluationslauf blieb bei 43 MiB plus 55 MiB für den kurzen FFmpeg-Aufruf. Details stehen in `docs/OPERATIONS.md`.
 
 ## GitHub, Pull Requests, CI
 
@@ -209,7 +210,7 @@ Schweregrade: hoch = verbiegt das Ziel oder kann Daten und Kosten treffen. Mitte
 |---|---|---|
 | H1 | hoch | Die Moment-Suche ist kein reiner Sprungdetektor mehr, aber die ruhigen Fenster sehen nur einen Ausschnitt: höchstens sechs Bildaufrufe pro Streamstunde, ein Fenster von etwa 75 Sekunden. YouTube und Kick haben weiter keinen Chat. Die Zuschauerzahl fließt gedeckelt in die Platzwahl ein und löst die Priorität nicht ab. |
 | H2 | mittel | Zwei Aufnahmeplätze decken 30 Kanäle nicht parallel ab. Die Platte räumt gewöhnliche Clips nach 14 Tagen und Entwürfe nach 30 Tagen ab und hält das Datenverzeichnis unter 40 GB. Unbearbeitete Entwürfe bleiben bis zu dieser längeren Frist. Drei und mehr gleichzeitige Aufnahmen sind nicht gemessen und nicht der Standard. |
-| H3 | hoch | Der Gaming-Pfad erzeugt ohne bestätigte Mikrofonspur keine Untertitel. Öffentliche Streams haben diese Spur fast nie. „clip that“, „clip it“ und die Trigger-Wörter öffnen wieder einen Clip (`PEAKCUT_GAMING_TRIGGERS`), ohne die erkannten Wörter als Untertitel oder Zitat zu behalten. |
+| H3 | mittel | Der Gaming-Pfad behält auf einer gemischten Spur den Live-Ton und erzeugt daraus keine Untertitel. Eine bestätigte Mikrofonspur (2–8) bleibt der einzige Weg zu Sprecher-Untertiteln. Öffentliche Streams haben diese Spur fast nie. „clip that“, „clip it“ und die Trigger-Wörter öffnen einen Clip (`PEAKCUT_GAMING_TRIGGERS`), ohne die erkannten Wörter als Untertitel oder Zitat zu behalten. Seitensignal, Tonhöhe, `dialoguenhance` und Parakeet benennen den Streamer nicht. Falsche Wörter wären schlimmer als keine. |
 | H4 | hoch | Der Weg endet beim Menschen: Buffer-Entwurf, Qualitäts-Sperre, ausgeschaltetes Autopost für Watchlist-Clips. Das schützt vor ungeprüften Posts. Es ist kein autonomer Publisher. Ein KI-Tageslimit kann die Bildfreigabe stundenlang anhalten. |
 | M1 | behoben | Update-Prüfung und Stern-Button zeigen auf `drerie222/peakcut`. Die eine Einstellung ist `PEAKCUT_REPO` in `studio/config.py`. `PEAKCUT_UPDATE_REPO` und `PEAKCUT_REPO_URL` gelten nur, wenn `PEAKCUT_REPO` leer ist. Der Follow-Button bleibt `https://www.instagram.com/haziq.builds/`, weil kein eigener Kanal feststeht. |
 | M2 | mittel | `/pub/buffer/{token}.mp4` ist ohne Login abrufbar, solange der Entwurf diese Version meint (`studio/buffer.py`, `studio/server.py`). Das Token ist lang und gehasht gespeichert. Wer die URL hat, hat das Video. Widerruf ist ein eigener Schritt. |

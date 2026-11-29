@@ -1,4 +1,13 @@
-"""A speech transcript identifies words, not who spoke them. Trust only a declared isolated track."""
+"""A speech transcript identifies words, not who spoke them. Trust only a declared isolated track.
+
+A gaming clip with one mixed track still plays that track. The words stay off it.
+The streamer, people in the game and songs can all be in the same sound, and a
+transcript does not say which voice was which. A high confidence score only
+means the words were clear. Turning the mix into a "vocals only" stem would
+drop the game sound and would still keep every voice, including characters
+and lyrics. Stereo does not separate them either when the stream is mixed to
+the centre, which is the usual case.
+"""
 import re
 import tempfile
 from pathlib import Path
@@ -18,12 +27,21 @@ def declared_track(value):
     return value if type(value) is int and 2 <= value <= 8 else None
 
 
+def mix_words():
+    """No captions for a mixed soundtrack. The clip still plays that soundtrack."""
+    return [], "mixed"
+
+
 def captions(job, clip, src, offset):
-    """Read the declared mic stream from this exact cut. FFmpeg fails if that stream is missing."""
+    """Read the declared mic stream from this exact cut. FFmpeg fails if that stream is missing.
+
+    Without that stream, nothing is read from the mix. The mix is the sound of
+    the clip, not a source of words.
+    """
     track = (clip.get("mic_track") if job.get("kind") == "live" else
              job.get("game_mic_track") if job.get("source", {}).get("type") == "file" else None)
     if not declared_track(track):
-        return [], "mixed"
+        return mix_words()
     start, end = clip["start"] - offset, clip["end"] - offset
     try:
         with tempfile.TemporaryDirectory(prefix="pc-mic-") as tmp:

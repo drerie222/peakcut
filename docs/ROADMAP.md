@@ -1,6 +1,6 @@
 # PeakCut-Roadmap
 
-Stand: 29. November 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster, Aufbewahrung, die Plattenbremse, zwei Aufnahmeplätze, das Schließen von Pull Request #2 und die lokalen Trigger-Wörter im Gaming-Pfad.
+Stand: 29. November 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster, Aufbewahrung, die Plattenbremse, zwei Aufnahmeplätze, das Schließen von Pull Request #2, die lokalen Trigger-Wörter im Gaming-Pfad und die Untertitel-Entscheidung für gemischten Ton.
 
 Jede Zeile ist eine Aufgabe zum Abhaken. Aufwand meint den Umfang der Änderung, keine Kalenderdauer.
 
@@ -51,9 +51,9 @@ Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen ec
   - Kosten: keine
   - Server: ja, sobald der Stand auf dem Volume läuft. Vorher Freigabe
 
-- [ ] **Untertitel-Politik für gemischten Ton festlegen, ohne Sprecher zu raten.** `studio/speaker.py` lässt Untertitel weg, wenn Spur 2–8 nicht bestätigt ist (`H3`). Der Mischtest in `docs/OPERATIONS.md` spricht dagegen, Parakeet die Rolle zuweisen zu lassen. Sinnvoller nächster Schritt: im Editor eine klare Wahl „keine Untertitel“ oder „eingebrannte Plattform-Untertitel als unsicher kennzeichnen“, weiterhin ohne Zitat im Hook. Eine echte Trennung braucht eine gelieferte Mikrofonspur.
+- [x] **Untertitel für gemischten Ton: Live-Ton behalten, keine geratenen Sprecher.** Erledigt in diesem Stand. `studio/render.py` `soundtrack_args` legt die erste Audiospur in den Clip, den Mix, den die Zuschauer gehört haben. Eine spätere Spur bleibt die Mikrofonquelle für Wörter und ersetzt den Mix nicht. Fehlt sie, bleibt der Mix hörbar und die Untertitel leer (`mic_unavailable`), ohne auf die erste Spur als Text auszuweichen. `speaker.mix_words` liefert für einen Mix keine Wörter. Zwei mittig gemischte Stimmen haben kein Seitensignal. Eine einzelne Spielfigur hat eine ruhige Tonhöhe wie der Streamer (im synthetischen Versuch 102 Hz gegen 165 Hz). Ohne hinterlegte Stimme kann man die tiefere nicht verwerfen. `dialoguenhance` ließ einen eingelegten Spielton stehen und läuft im Render nicht. Ein Konfidenzwert sagt nur, dass die Wörter deutlich waren. Parakeet auf demselben Mix bleibt der Versuch in `docs/OPERATIONS.md`: beide Sätze in einem Atemzug. Die Entscheidung im Render liest den Mix nicht und lädt kein zweites Modell. Die ruhigen Fenster und die Trigger-Wörter behalten den Mix weiter nicht als Untertitel, Zitat oder Hook. Der Editor sagt, dass der Ton da ist und die Untertitel aus bleiben (`H3`).
   - Aufwand: mittel
-  - Kosten: keine, solange kein zusätzlicher Diarisierungsdienst dazukommt
+  - Kosten: keine
   - Server: nein
 
 - [x] **Live-Transkript im Gaming-Pfad nur für Trigger behalten.** Erledigt in diesem Stand. `_transcribe_step` hört auf Gaming- und Watchlist-Aufnahmen „clip that“, „clip it“ und die Trigger-Wörter des Creators mit dem Sprachmodell, das schon auf dieser Maschine liegt (`PEAKCUT_GAMING_TRIGGERS`, Standard an). Ein Treffer öffnet einen Clip um diesen Moment. Die Wörter werden nicht gespeichert und nicht als Untertitel, Zitat oder Hook benutzt. Dieselbe eine Modellkopie wird wiederverwendet; ist sie belegt, wird keine zweite gestartet. Liegt das Audio weiter als ein kurzes Fenster zurück, wird der ältere Rest übersprungen, damit die Aufnahme nicht wegen des Rückstands stoppt. Dieselbe 45-Sekunden-Pause und die Grenze von drei wartenden Clips gelten weiter. `0` schaltet das Hören aus und verwirft das Audio wie zuvor (`H3`).
@@ -113,7 +113,7 @@ Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen ec
 ## Bewusst nicht als Nächstes
 
 - Autopost von Watchlist-Clips auf TikTok, YouTube oder Instagram.
-- Sprecher-Erkennung auf dem gemischten Spielton mit dem vorhandenen Parakeet.
+- Sprecher-Erkennung auf dem gemischten Spielton. Gemessen und nicht eingebaut: Seitensignal, Tonhöhe, `dialoguenhance` und das vorhandene Parakeet können eine Spielfigur oder einen gesungenen Satz nicht vom Streamer trennen. Siehe die erledigte Zeile zu gemischtem Ton.
 - 30 parallele Aufnahmen auf 2 vCPU und 4 GB. Zwei Plätze sind der gemessene Standard, nicht dreißig.
 - Ein neuer Bezahldienst (zweiter KI-Anbieter, Hosting-Transkript, Publish-API), solange der vorhandene Key und Buffer-Entwürfe nicht an einem erlaubten Stream gemessen sind.
 - Den Produktionsserver aus einem Agenten-Lauf heraus aktualisieren.

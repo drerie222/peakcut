@@ -85,6 +85,10 @@ def test_render(path):
           and mixed_clip.get("speech_source") == "mixed" and "Getaway" not in ass and "Dialogue:" not in ass
           and "fixed_words" not in mixed_clip)
     check("the on-screen hook cannot turn an unverified quote into a streamer quote", mixed_clip["hook"] == "")
+    heard = soundtrack(mixed_output) if mixed_output.exists() else {"rms": 0.0, "hz": 0, "at": {440: 0.0, 880: 0.0}}
+    check("a mixed gaming clip keeps the programme sound instead of going silent or using the other track",
+          mixed_clip.get("audio_source") == "programme" and heard["rms"] > 1000
+          and heard["at"][440] > heard["at"][880] * 4 and 400 < heard["hz"] < 480)
     check("rendering leaves the source bytes untouched", hashlib.sha256(path.read_bytes()).hexdigest() == digest)
 
     def isolated_asr(audio):
@@ -105,6 +109,10 @@ def test_render(path):
     check("explicit mic track is decoded instead of the programme mix", asr.call_count == 1
           and clip.get("speech_source") == "isolated_mic" and "Streamer" in ass and "Getaway" not in ass
           and subtitles.call_args.kwargs["youtube_english"] is None)
+    heard = soundtrack(output) if output.exists() else {"rms": 0.0, "hz": 0, "at": {440: 0.0, 880: 0.0}}
+    check("the microphone path still plays the live mix, not the isolated microphone",
+          clip.get("audio_source") == "programme" and heard["rms"] > 1000
+          and heard["at"][440] > heard["at"][880] * 4 and 400 < heard["hz"] < 480)
     check("captions and short action hook stay on separate lanes", "0:00:03.00,Hook" in ass
           and clip.get("hook") == "NARROW ESCAPE ON THE TRACK")
     check("real output retains the enlarged face and the right-edge HUD", _check_frame(output))
@@ -116,6 +124,29 @@ def test_render(path):
         example(output, 0, Path(os.environ["PEAKCUT_QUALITY_EXAMPLES"]) / "after-start.jpg")
         example(output, 1.4, Path(os.environ["PEAKCUT_QUALITY_EXAMPLES"]) / "after-caption.jpg")
     return mic, clip
+
+
+def soundtrack(path):
+    """Loudness and how strongly a few pure tones survived in the rendered mix."""
+    wav = Path(work.name) / f"{path.stem}-heard.wav"
+    media.extract_audio(path, wav)
+    audio = media.load_audio(wav).astype(np.float32)
+    wav.unlink(missing_ok=True)
+    if len(audio) < 8000:
+        return {"rms": 0.0, "hz": 0, "at": {440: 0.0, 880: 0.0}}
+    chunk = audio[len(audio) // 3: len(audio) // 3 + 16000]
+    if len(chunk) < 8000:
+        chunk = audio[:16000]
+    spec = np.abs(np.fft.rfft(chunk * np.hanning(len(chunk))))
+    freqs = np.fft.rfftfreq(len(chunk), 1 / 16000)
+    spec[freqs < 40] = 0
+
+    def band(hz):
+        pick = (freqs > hz - 25) & (freqs < hz + 25)
+        return float(spec[pick].max()) if pick.any() else 0.0
+
+    return {"rms": float(np.sqrt(np.mean(chunk ** 2))), "hz": int(freqs[int(np.argmax(spec))]),
+            "at": {440: band(440), 880: band(880)}}
 
 
 def _check_frame(path):
