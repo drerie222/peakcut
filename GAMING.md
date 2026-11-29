@@ -155,13 +155,23 @@ thread, so while a model is thinking the speech is still being written and
 "clip that" still works — a slow answer costs one check, not the stream.
 
 On a gaming or watchlist recording the mixed soundtrack is not kept as the
-streamer's speech. **`PEAKCUT_GAMING_TRIGGERS`** (on by default) still listens
-for "clip that", "clip it" and the creator's trigger phrases, using the speech
-model already loaded on this machine. A phrase opens one clip around that
-moment. The recognised words are not stored and are not used as subtitles,
-quotes or the hook. The same phrase does not open another clip for 45 seconds.
-If the one model copy is busy, PeakCut does not start a second one. Set the
-variable to `0` to drop that audio without listening.
+streamer's speech. The finished clip still plays that soundtrack: the first
+audio stream, the live mix. A separate microphone on a later track is used
+only for the words, and it does not replace the mix. If that track is missing,
+the mix stays audible and the captions stay empty. **`PEAKCUT_GAMING_TRIGGERS`**
+(on by default) still listens for "clip that", "clip it" and the creator's
+trigger phrases, using the speech model already loaded on this machine. A
+phrase opens one clip around that moment. The recognised words are not stored
+and are not used as subtitles, quotes or the hook. The same phrase does not
+open another clip for 45 seconds. If the one model copy is busy, PeakCut does
+not start a second one. Set the variable to `0` to drop that audio without
+listening.
+
+Captions from the mix stay off on purpose. Two voices panned to the centre
+leave no side signal to separate, and a game character speaking alone has one
+steady pitch just like the streamer. A confidence score only says the words
+were clear. Nothing on this machine can tell those voices apart without a
+microphone track that is already just the streamer.
 
 ## The tests
 
@@ -202,7 +212,9 @@ streamer's watchlist recording. See the [Hetzner operating profile](HETZNER.md).
 
 The watchlist uses loudness and chat to locate possible reactions. A vision-capable model can check nearby buffered
 frames for a clear action and payoff. Overlapping windows are filtered before rendering. The preset allows clips up
-to 90 seconds. Gameplay captions require a verified, isolated streamer microphone track. Buffer drafts require a
+to 90 seconds. Gameplay captions require a verified, isolated streamer microphone track. A mixed track is still
+the sound of the clip: it is not replaced by a vocal stem and it is not dropped when captions are withheld.
+Buffer drafts require a
 quality check on the finished video. [Before-and-after examples and setup](docs/CLIP_QUALITY.md)
 
 Live access depends on each platform's public endpoints and yt-dlp support. Chat reactions are currently available

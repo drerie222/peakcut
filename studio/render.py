@@ -379,6 +379,17 @@ def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, sr
         shutil.rmtree(work, ignore_errors=True)
 
 
+def soundtrack_args():
+    """The clip plays the first audio stream: the live mix the viewer heard.
+
+    A later stream, when one was recorded, is a separate microphone. It is used
+    for words and is not swapped in here. A cleaned vocal stem is not swapped
+    in either: that would drop the game sound, and it would still not say
+    whether the voice was the streamer, a character or a song.
+    """
+    return ["-map", "0:a:0"]
+
+
 def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layout, filters, ass: str) -> dict:
     global _qsv_ok
     (work / f"{name}.ass").write_text(ass, encoding="utf-8")
@@ -389,7 +400,7 @@ def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layo
     threads = load.ffmpeg_threads()
     filters = ["-filter_threads", str(config.FFMPEG_THREADS), "-filter_complex_threads", str(config.FFMPEG_THREADS)] if threads else []
     base = ["ffmpeg", "-y", "-v", "error", *filters, "-ss", f"{start:.2f}", "-t", f"{end - start:.2f}", *threads, "-i", str(src),
-            "-filter_complex", fc, "-map", "[v]", "-map", "0:a:0", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
+            "-filter_complex", fc, "-map", "[v]", *soundtrack_args(), "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
             "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-movflags", "+faststart", *threads, "-pix_fmt"]
     encoders = []
     if not config.LOW_RESOURCE and _qsv_ok is not False:

@@ -474,6 +474,7 @@ def render_one(job, clip, words, *, verified_mic=False):
         clip.pop("trimmed_opening", None)
         if gameplay:
             clip["gameplay_source"] = True
+            clip["audio_source"] = "programme"  # stream 0, the live mix; a mic track is for words only
             info = media.probe(src)
             width, height = info["width"], info["height"]
             old_crop = clip.get("version", 0) and not clip.get("quality")

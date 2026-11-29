@@ -1915,7 +1915,7 @@ function drawCreatorForm() {
         <label class="f">Caption style<select data-k="style" data-caption-style ${c.captions === false ? "disabled" : ""}>${opts(S.status.styles, c.style)}</select></label>
         <label class="f">Layout<select data-k="layout">${opts(creatorLayouts(), c.layout)}</select></label>
         <label class="f">Game<input data-k="game" value="${esc(c.game || "")}" placeholder="Read from the title"><small class="sub" style="font-weight:400">Left empty, the game is read from the stream's title. Set it for a streamer whose title says nothing: GTA 6, Fortnite, Elden Ring.</small></label>
-        <label class="f">Isolated streamer microphone<select data-k="game_mic_track">${opts({0:"Off · mixed or unknown audio",2:"Audio track 2",3:"Audio track 3",4:"Audio track 4",5:"Audio track 5",6:"Audio track 6",7:"Audio track 7",8:"Audio track 8"}, c.game_mic_track || 0)}</select><small class="sub" style="font-weight:400">Only select a separate track you know contains the streamer microphone alone. Unknown voices get no captions.</small></label>
+        <label class="f">Isolated streamer microphone<select data-k="game_mic_track">${opts({0:"Off · mixed or unknown audio",2:"Audio track 2",3:"Audio track 3",4:"Audio track 4",5:"Audio track 5",6:"Audio track 6",7:"Audio track 7",8:"Audio track 8"}, c.game_mic_track || 0)}</select><small class="sub" style="font-weight:400">Only select a separate track you know contains the streamer microphone alone. The clip still plays the live mix. Unknown voices get no captions.</small></label>
         <label class="f">Shortest clip (seconds)<input data-k="min_len" type="number" value="${c.min_len}"></label>
         <label class="f">Longest clip (seconds)<input data-k="max_len" type="number" value="${c.max_len}"></label>
         <label class="f">Clips per video<input data-k="max_clips" type="number" value="${c.max_clips}"></label>
@@ -2261,8 +2261,8 @@ function drawClipDlg(full) {
   D.sig = sig;
   put($("#clip-quality"), c.status !== "done" ? "" : [
     c.quality?.issues?.length ? `<p class="err">Draft held. ${esc(c.quality.issues.join(" "))}</p>` : "",
-    c.speech_source === "mixed" ? '<p class="help">Captions withheld because the speaker cannot be verified from the available audio.</p>' : "",
-    c.speech_source === "mic_unavailable" ? '<p class="help">Captions withheld because the isolated microphone track could not be read.</p>' : "",
+    c.speech_source === "mixed" ? '<p class="help">The clip keeps the original live audio. Captions stay off: the mix can include the streamer, game characters and music, and those voices cannot be told apart.</p>' : "",
+    c.speech_source === "mic_unavailable" ? '<p class="help">The clip keeps the original live audio. Captions stay off because the separate microphone track could not be read, and the mix is not used in its place.</p>' : "",
   ].join(""));
   put($("#dposts"), postPills(c));
   drawBufferDraft(c);

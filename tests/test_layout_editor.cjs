@@ -13,7 +13,8 @@ const layouts = {
   gameplay: "Gameplay + facecam (blurred fill)",
 };
 const clip = { id:"clip01", title:"The last corner", hook:"THE LAST CORNER", description:"",
-  start:0, end:9, score:92, version:1, status:"done", layout:"gameplay", style:"clean", file:"clip.mp4", cover:"clip.jpg" };
+  start:0, end:9, score:92, version:1, status:"done", layout:"gameplay", style:"clean", file:"clip.mp4", cover:"clip.jpg",
+  speech_source:"mixed", audio_source:"programme" };
 const job = { id:"synthetic-job", kind:"video", status:"done", title:"Synthetic race", created:1,
   duration:9, source:{ name:"Synthetic race", type:"file" }, clips:[clip], options:{layout:"gameplay"} };
 
@@ -29,8 +30,13 @@ const job = { id:"synthetic-job", kind:"video", status:"done", title:"Synthetic 
       if (url.pathname.startsWith("/app/")) return route.fulfill({body:html, contentType:"text/html"});
       if (url.pathname === "/api/status") return route.fulfill({json:{user:{name:"Fixture"}, links:{}, draft_only:true,
         styles:{clean:"Clean"}, layouts, ai:{ready:true}}});
-      if (url.pathname === "/api/sync") return route.fulfill({json: url.searchParams.get("v") === String(version) ? {v:version}
-        : {v:version, creators:[], jobs:[job], accounts:[], unread:0}});
+      if (url.pathname === "/api/sync") {
+        const same = url.searchParams.get("v") === String(version);
+        // After a remake the page asks again. Answer with no list, so that refresh cannot
+        // wipe the watchlist the test builds next.
+        if (same || version > 1) return route.fulfill({json:{v:version}});
+        return route.fulfill({json:{v:version, creators:[], jobs:[job], accounts:[], unread:0}});
+      }
       if (url.pathname === "/api/jobs/synthetic-job/clips/clip01/render" && req.method() === "POST") {
         update = req.postDataJSON();
         clip.layout = update.layout;
@@ -42,6 +48,8 @@ const job = { id:"synthetic-job", kind:"video", status:"done", title:"Synthetic 
     });
     await page.goto(site + "/app/videos");
     await page.getByRole("button", {name:"Open clip: The last corner"}).click();
+    await page.getByText("The clip keeps the original live audio.").waitFor();
+    await page.getByText("those voices cannot be told apart").waitFor();
     const picker = page.getByRole("combobox", {name:"Layout"});
     assert.equal(await picker.inputValue(), "gameplay");
     assert.deepEqual(await picker.locator("option").allTextContents(), Object.values(layouts));
