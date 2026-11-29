@@ -216,6 +216,14 @@ BATCH = int(os.environ.get("PEAKCUT_ASR_BATCH", "1"))   # pieces decoded togethe
 # each piece already uses every core, so one at a time (which also keeps the words exactly as before).
 
 
+def _finish_times(words: list) -> list:
+    """A word lasts until the next one starts, capped so pauses stay pauses."""
+    for i, w in enumerate(words):
+        nxt = words[i + 1]["s"] if i + 1 < len(words) else w["e"] + 0.4
+        w["e"] = round(max(w["s"] + 0.08, min(nxt, max(w["e"], w["s"] + 0.6))), 2)
+    return words
+
+
 def _words(tokens, timestamps, a: int, b: int) -> list:
     out = []
     off, seg_end = a / 16000.0, b / 16000.0
@@ -341,8 +349,27 @@ def transcribe(audio: np.ndarray, on_progress=None) -> list:
                 if words and words[-1]["w"] == w["w"] and words[-1]["s"] == w["s"]:
                     continue  # the model sometimes says the same word twice at the same moment
                 words.append(w)
-    # A word lasts until the next one starts, capped so pauses stay pauses.
-    for i, w in enumerate(words):
-        nxt = words[i + 1]["s"] if i + 1 < len(words) else w["e"] + 0.4
-        w["e"] = round(max(w["s"] + 0.08, min(nxt, max(w["e"], w["s"] + 0.6))), 2)
-    return words
+    return _finish_times(words)
+
+
+def transcribe_here(audio: np.ndarray):
+    """Words for one short piece, using the speech model this machine is already allowed to load.
+
+    None means that model is busy, so the caller can try this piece again. An empty list means the
+    piece was silent or nothing was recognised. This does not start a second copy of the model and
+    does not send the audio to another machine.
+    """
+    if audio is None or len(audio) < 4800:
+        return []
+    seg = audio.astype(np.float32) / 32768.0
+    if float(np.sqrt((seg ** 2).mean())) < 0.003:
+        return []
+    with load.try_heavy() as free:
+        if not free:
+            return None
+        rec = _take_now()
+        if rec is None:
+            return None
+        got = decode_pieces([seg], rec)
+    tokens, timestamps = got[0]
+    return _finish_times(_words(tokens, timestamps, 0, len(audio)))

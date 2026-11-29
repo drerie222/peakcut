@@ -61,6 +61,7 @@ def main() -> int:
                 ("Discord clip notifications", ["tests/test_discord_clips.py"]),
                 ("gaming watchlist and draft workflow", ["tests/test_watchlist.py"]),
                 ("gaming clip quality and speaker attribution", ["tests/test_clip_quality.py"]),
+                ("spoken triggers on a gaming stream", ["tests/test_gaming_triggers.py"]),
                 ("full gameplay TikTok layout and rendering", ["tests/test_full_gameplay.py"]),
                 ("24x7 quotas, capture and recovery", ["tests/test_24x7.py"]),
                 ("quiet gaming scenes", ["tests/test_quiet_reviews.py"]),

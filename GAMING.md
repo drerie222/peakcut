@@ -154,6 +154,15 @@ may take on a live stream. It is short on purpose. The AI is asked on its own
 thread, so while a model is thinking the speech is still being written and
 "clip that" still works — a slow answer costs one check, not the stream.
 
+On a gaming or watchlist recording the mixed soundtrack is not kept as the
+streamer's speech. **`PEAKCUT_GAMING_TRIGGERS`** (on by default) still listens
+for "clip that", "clip it" and the creator's trigger phrases, using the speech
+model already loaded on this machine. A phrase opens one clip around that
+moment. The recognised words are not stored and are not used as subtitles,
+quotes or the hook. The same phrase does not open another clip for 45 seconds.
+If the one model copy is busy, PeakCut does not start a second one. Set the
+variable to `0` to drop that audio without listening.
+
 ## The tests
 
 `tests/test_games.py` covers the game reading, the tags, and that

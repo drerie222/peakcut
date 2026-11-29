@@ -600,16 +600,32 @@ class Session:
         with self.lock:
             return {t: set(names) for t, names in self.chat_users.items()}
 
+    def _game_audio(self):
+        """Mixed game audio. It is not the streamer's speech, so its words are never kept."""
+        return bool(self._game() or self.settings.get("watchlist") or speaker.protected(self.job, self.settings))
+
+    def _drop_pending_audio(self):
+        """Throw away audio that must not become a transcript, and move the clock with it."""
+        with self.lock:
+            if not self.pending:
+                return False
+            self.pending_base += len(self.pending) // 2
+            self.pending.clear()
+            self.t_done = self.pending_base / SR
+        return True
+
+    def _consume_audio(self, samples):
+        with self.lock:
+            del self.pending[: samples * 2]
+            self.pending_base += samples
+            self.t_done = self.pending_base / SR
+
     # ---------------------------------------------------------------- analysis
     def _transcribe_step(self):
-        if self._game() or speaker.protected(self.job, self.settings):
-            with self.lock:
-                if not self.pending:
-                    return False
-                self.pending_base += len(self.pending) // 2
-                self.pending.clear()
-                self.t_done = self.pending_base / SR
-            return True
+        if self._game_audio():
+            if config.GAMING_TRIGGERS:
+                return self._trigger_listen()
+            return self._drop_pending_audio()
         with self.lock:
             n = len(self.pending) // 2
             hurry = self.ended or bool(self.manual)
@@ -636,6 +652,53 @@ class Session:
             self.t_done = self.pending_base / SR
         self._triggers(words)
         (self.dir / "words.json").write_text(json.dumps(self.words), encoding="utf-8")
+        return True
+
+    def _trigger_listen(self):
+        """Hear a trigger phrase on a gaming stream, then forget every word.
+
+        The speech model already loaded on this machine does the work. If that one copy is busy, this
+        piece stays for the next pass and is not given to a second copy. Audio older than a short window
+        is skipped, so a slow model cannot fill the backlog and stop the recording. Nothing is written
+        down: not the transcript, not a subtitle, not a quote.
+        """
+        with self.lock:
+            n = len(self.pending) // 2
+            hurry = self.ended or bool(self.manual)
+            if n > SR * 24:
+                skip = n - SR * 12
+                del self.pending[: skip * 2]
+                self.pending_base += skip
+                self.t_done = self.pending_base / SR
+                n = len(self.pending) // 2
+            if n < (SR if hurry else SR * 6):
+                return False
+            take = min(n, SR * 24)
+            audio = np.frombuffer(bytes(self.pending[: take * 2]), dtype=np.int16)
+            base = self.pending_base
+        cut = len(audio)
+        if cut <= 0:
+            return False
+        if not hurry or take > SR * 24:
+            _, cut = next(transcribe._chunks(audio, 4.0, 6.5))
+        started = time.monotonic()
+        try:
+            words = transcribe.transcribe_here(audio[:cut])
+        except Exception as e:  # noqa: BLE001 - one bad piece must not stop the recording
+            self.job.setdefault("ai", {})["last_error"] = str(e)[-200:]
+            self._consume_audio(cut)
+            jobs.add_timing(self.job, "transcribe", time.monotonic() - started)
+            return True
+        if words is None:
+            if self.ended:
+                self._consume_audio(cut)
+            return False
+        jobs.add_timing(self.job, "transcribe", time.monotonic() - started)
+        off = base / SR
+        for w in words:
+            w["s"], w["e"] = round(w["s"] + off, 2), round(w["e"] + off, 2)
+        self._consume_audio(cut)
+        self._triggers(words, gaming=True)
         return True
 
     AUTO_BEFORE, AUTO_AFTER, AUTO_GAP = 30, 20, 60   # seconds of stream sent around a jump; least time between jumps
@@ -813,10 +876,16 @@ class Session:
     CLIP_WORDS = re.compile(r"\bclip(\s+(it|that|this))?\b", re.I)
     SAID_BEFORE, SAID_AFTER, SAID_GAP = 60, 15, 45
 
-    def _triggers(self, new_words):
+    def _triggers(self, new_words, *, gaming=False):
         """Built in: when someone says "clip" ("clip it", "clip that"), the AI looks at that moment as soon as its
         transcript is ready; people say it right after something worth clipping. Then the creator's own trigger
-        phrases from Setup, which clip straight away with no AI check."""
+        phrases from Setup, which clip straight away with no AI check.
+
+        On a gaming stream the same phrases open one clip and the words are forgotten. They are not sent to the AI.
+        """
+        if gaming:
+            self._gaming_triggers(new_words)
+            return
         for w in new_words or []:
             if self.CLIP_WORDS.search(re.sub(r"[^a-z' ]", "", w["w"].lower())) and w["s"] - self.last_said > self.SAID_GAP \
                     and not self.said:
@@ -836,10 +905,50 @@ class Session:
                             self.last_trigger = t
                             self.manual.append({"start": max(0.0, t - 30), "end": t + 2, "why": f'Someone said "{p}"'})
 
+    def _trigger_hit(self, new_words):
+        """The earliest 'clip that' or creator phrase in these words, or nothing."""
+        found = []
+        for w in new_words or []:
+            cleaned = re.sub(r"[^a-z' ]", "", w["w"].lower())
+            if self.CLIP_WORDS.search(cleaned):
+                found.append((w["s"], 'Someone said "clip"'))
+                break
+        phrases = [p.strip().lower() for p in self.settings.get("trigger_words", "").split(",") if p.strip()]
+        key = [re.sub(r"[^a-z0-9']", "", w["w"].lower()) for w in new_words or []]
+        for p in phrases:
+            parts = [re.sub(r"[^a-z0-9']", "", x) for x in p.split()]
+            if not parts or any(not part for part in parts):
+                continue
+            for i in range(len(key) - len(parts) + 1):
+                if key[i:i + len(parts)] == parts:
+                    found.append((new_words[i]["s"], f'Someone said "{p}"'))
+                    break
+        if not found:
+            return None
+        # The creator's own phrase names the same moment more clearly than a bare "clip".
+        found.sort(key=lambda item: (item[0], item[1] == 'Someone said "clip"'))
+        return found[0]
+
+    def _gaming_triggers(self, new_words):
+        """Open one clip around a spoken trigger. The words themselves are not kept."""
+        hit = self._trigger_hit(new_words)
+        if not hit:
+            return
+        t, why = hit
+        start, end = max(0.0, t - 30), t + 2
+        with self.lock:
+            if self.user_stopped or len(self.manual) >= 3 or t - self.last_trigger <= 45:
+                return
+            if brain._overlaps(start, end, self.job.get("clips") or []):
+                self.last_trigger = t
+                return
+            self.last_trigger = t
+            self.manual.append({"start": start, "end": end, "why": why})
+
     def _manual_step(self):
         with self.lock:
             ready = [m for m in self.manual if m["end"] <= self.t_done or self.ended]
-        gameplay = bool(self._game() or speaker.protected(self.job, self.settings))
+        gameplay = self._game_audio()
         for req in ready:
             c = brain._tidy({"title": self.job["title"]}, req["start"], req["end"], self._game())
             if not gameplay:
