@@ -2261,6 +2261,8 @@ function drawClipDlg(full) {
   D.sig = sig;
   put($("#clip-quality"), c.status !== "done" ? "" : [
     c.quality?.issues?.length ? `<p class="err">Draft held. ${esc(c.quality.issues.join(" "))}</p>` : "",
+    c.speech_source === "attributed" ? '<p class="help">Captions are the words that matched this channel voice. The clip still plays the live mix. They are not used as the hook.</p>' : "",
+    c.speech_source === "audible" ? '<p class="help">These captions are only what was audible. They are not a quote from the streamer, and they are not used as the hook or the title.</p>' : "",
     c.speech_source === "mixed" ? '<p class="help">The clip keeps the original live audio. Captions stay off: the mix can include the streamer, game characters and music, and those voices cannot be told apart.</p>' : "",
     c.speech_source === "mic_unavailable" ? '<p class="help">The clip keeps the original live audio. Captions stay off because the separate microphone track could not be read, and the mix is not used in its place.</p>' : "",
   ].join(""));

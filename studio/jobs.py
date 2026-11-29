@@ -497,7 +497,7 @@ def render_one(job, clip, words, *, verified_mic=False):
             else:
                 started = time.monotonic()
                 words, clip["speech_source"] = speaker.captions(job, clip, src, off)
-                if clip["speech_source"] == "isolated_mic":
+                if clip["speech_source"] in ("isolated_mic", "attributed", "audible"):
                     add_timing(job, "transcribe", time.monotonic() - started)
             clip["hook"] = speaker.hook(clip)
             clip["highlight_words"] = []   # a visual description must not highlight words from the programme mix
@@ -507,6 +507,8 @@ def render_one(job, clip, words, *, verified_mic=False):
         if not hook and clip.get("layout") == render.FULL_GAMEPLAY:
             hook = speaker.hook({"hook": clip.get("title")})
         local = dict(clip, start=clip["start"] - off, end=clip["end"] - off, hook=roman.to_roman(hook))
+        if clip.get("speech_source") == "audible":
+            local["style"] = "clean"
         near = _caption_words(job, clip, words, off) if clip.get("captions", True) else []
         started = time.monotonic()
         try:
@@ -572,7 +574,11 @@ def _caption_words(job, clip, words, off):
         clip.pop("fixed_for", None)
         clip.pop("fixed_words", None)
         return []
-    if isolated:
+    if clip.get("speech_source") == "audible":
+        span[2] = "audible-v1"
+    elif clip.get("speech_source") == "attributed":
+        span[2] = "voice-v1"
+    elif isolated:
         span[2] = "isolated-mic-v1"
     if clip.get("fixed_for") == span and clip.get("fixed_words") and not any(
             roman.needs_roman(w.get("w", "")) for w in clip["fixed_words"]):

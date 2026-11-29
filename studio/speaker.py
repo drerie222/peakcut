@@ -1,18 +1,15 @@
-"""A speech transcript identifies words, not who spoke them. Trust only a declared isolated track.
+"""A speech transcript identifies words, not who spoke them.
 
-A gaming clip with one mixed track still plays that track. The words stay off it.
-The streamer, people in the game and songs can all be in the same sound, and a
-transcript does not say which voice was which. A high confidence score only
-means the words were clear. Turning the mix into a "vocals only" stem would
-drop the game sound and would still keep every voice, including characters
-and lyrics. Stereo does not separate them either when the stream is mixed to
-the centre, which is the usual case.
+A separate microphone track is trusted. A mixed track is still the sound of the
+clip. Words from it are kept only when studio.voice.py can tie them to the
+streamer. Everything else stays off the captions unless plain audio captions
+are turned on, and even then they are not a quote.
 """
 import re
 import tempfile
 from pathlib import Path
 
-from . import media, transcribe
+from . import media, transcribe, voice
 from .render import GAMEPLAY_LAYOUTS
 
 _QUOTE = re.compile(r"""["“”«»]|(?:^|\s)['‘][^\n]+['’](?:\s|$)|\b(?:I|ME|MY|MINE|WE|OUR)\b""", re.I)
@@ -41,13 +38,23 @@ def captions(job, clip, src, offset):
     track = (clip.get("mic_track") if job.get("kind") == "live" else
              job.get("game_mic_track") if job.get("source", {}).get("type") == "file" else None)
     if not declared_track(track):
-        return mix_words()
+        if not voice.can_try(job, clip):
+            return mix_words()
+        start, end = clip["start"] - offset, clip["end"] - offset
+        try:
+            words, source = voice.caption_mix(job, clip, src, start, end - start)
+        except Exception:
+            return mix_words()
+        return [dict(w, s=w["s"] + clip["start"], e=w["e"] + clip["start"]) for w in words], source
     start, end = clip["start"] - offset, clip["end"] - offset
     try:
         with tempfile.TemporaryDirectory(prefix="pc-mic-") as tmp:
             wav = Path(tmp) / "mic.wav"
             media.extract_audio(src, wav, track=track, start=start, seconds=end - start)
-            words = transcribe.transcribe(media.load_audio(wav))
+            heard = media.load_audio(wav)
+            words = transcribe.transcribe(heard)
+            if words:
+                voice.remember(voice.channel_key(job), heard.astype("float32") / 32768.0, confirmed=True)
     except Exception:  # audio unavailable: never fall back to audio stream 1 or platform subtitles
         return [], "mic_unavailable"
     words = [dict(w, s=w["s"] + clip["start"], e=w["e"] + clip["start"])

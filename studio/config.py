@@ -308,6 +308,12 @@ QUIET_REVIEWS_PER_HOUR = max(0, int(env("PEAKCUT_QUIET_REVIEWS_PER_HOUR", "6")))
 # speech model already on this machine. The words are thrown away afterwards, so game audio never becomes
 # subtitles or a quote. 0 turns that listening off and drops the audio the way it did before.
 GAMING_TRIGGERS = env("PEAKCUT_GAMING_TRIGGERS", "1") != "0"
+# On a finished gaming clip, try to caption the streamer's voice in the mixed track.
+# 0 leaves that track without captions. The clip still plays the mix either way.
+VOICE = env("PEAKCUT_VOICE", "1") != "0"
+# 1 also burns words that could not be tied to anyone, as plain audio captions.
+# They are not a quote and are not used as the hook. 0 (the default) drops them.
+AUDIBLE_CAPTIONS = env("PEAKCUT_AUDIBLE_CAPTIONS", "0") == "1"
 AI_PROVIDER = env("PEAKCUT_AI_PROVIDER", "gemini").strip().lower()            # gemini, openai, xai, groq, openrouter, anthropic, ollama, custom
 AI_MODELS = [m.strip() for m in env("PEAKCUT_AI_MODELS", "").split(",") if m.strip()]   # tried in this order
 AI_BASE_URL = env("PEAKCUT_AI_BASE_URL", "").rstrip("/")                      # only for "custom", or to override a provider's address

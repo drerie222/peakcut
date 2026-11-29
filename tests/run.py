@@ -62,6 +62,7 @@ def main() -> int:
                 ("gaming watchlist and draft workflow", ["tests/test_watchlist.py"]),
                 ("gaming clip quality and speaker attribution", ["tests/test_clip_quality.py"]),
                 ("mixed gaming audio kept, captions withheld", ["tests/test_mixed_audio.py"]),
+                ("streamer voice against game dialogue", ["tests/test_voice.py"]),
                 ("spoken triggers on a gaming stream", ["tests/test_gaming_triggers.py"]),
                 ("full gameplay TikTok layout and rendering", ["tests/test_full_gameplay.py"]),
                 ("24x7 quotas, capture and recovery", ["tests/test_24x7.py"]),
