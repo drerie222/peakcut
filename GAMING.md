@@ -158,7 +158,7 @@ On a gaming or watchlist recording the mixed soundtrack is not kept as the
 streamer's speech. The finished clip still plays that soundtrack: the first
 audio stream, the live mix. A separate microphone on a later track is used
 only for the words, and it does not replace the mix. If that track is missing,
-the mix stays audible and the captions stay empty. **`PEAKCUT_GAMING_TRIGGERS`**
+the mix stays audible. Captions then need a saved voice, described next. **`PEAKCUT_GAMING_TRIGGERS`**
 (on by default) still listens for "clip that", "clip it" and the creator's
 trigger phrases, using the speech model already loaded on this machine. A
 phrase opens one clip around that moment. The recognised words are not stored
@@ -167,11 +167,16 @@ open another clip for 45 seconds. If the one model copy is busy, PeakCut does
 not start a second one. Set the variable to `0` to drop that audio without
 listening.
 
-Captions from the mix stay off on purpose. Two voices panned to the centre
-leave no side signal to separate, and a game character speaking alone has one
-steady pitch just like the streamer. A confidence score only says the words
-were clear. Nothing on this machine can tell those voices apart without a
-microphone track that is already just the streamer.
+Captions from the mix stay off until this channel has a voice to compare with.
+On the finished clip only, PeakCut separates vocals from the game bed with
+Spleeter (MIT, about 40 MB) and compares them with a WeSpeaker print
+(Apache-2.0, about 28 MB). The print is learned from a separate microphone
+track, from "clip that", or from two stretches in one clip where the facecam
+mouth moves and the voice matches. A different voice, a still face, speech
+shorter than about 2 seconds, or two voices at once stay off the captions.
+`PEAKCUT_AUDIBLE_CAPTIONS=1` burns the undecided words as plain audio captions.
+They are not a quote and they are not the hook. The default is off.
+`PEAKCUT_VOICE=0` skips the attempt. The clip still plays the live mix.
 
 ## The tests
 
@@ -212,9 +217,9 @@ streamer's watchlist recording. See the [Hetzner operating profile](HETZNER.md).
 
 The watchlist uses loudness and chat to locate possible reactions. A vision-capable model can check nearby buffered
 frames for a clear action and payoff. Overlapping windows are filtered before rendering. The preset allows clips up
-to 90 seconds. Gameplay captions require a verified, isolated streamer microphone track. A mixed track is still
-the sound of the clip: it is not replaced by a vocal stem and it is not dropped when captions are withheld.
-Buffer drafts require a
+to 90 seconds. Gameplay captions use a verified microphone track when one exists. On a mixed track they use a
+saved voice print for that channel, and only for stretches long enough to tell the streamer from someone else.
+The live mix stays the soundtrack. Buffer drafts require a
 quality check on the finished video. [Before-and-after examples and setup](docs/CLIP_QUALITY.md)
 
 Live access depends on each platform's public endpoints and yt-dlp support. Chat reactions are currently available

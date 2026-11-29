@@ -15,7 +15,7 @@ work = tempfile.TemporaryDirectory(prefix="pc-clip-quality-")
 BASE = "https://peakcut.example.test"
 os.environ.update(PEAKCUT_DATA=work.name, DATABASE_URL="", PEAKCUT_ACCOUNTS="1", PEAKCUT_PUBLIC_URL=BASE,
                   BUFFER_API_KEY="", BUFFER_TIKTOK_CHANNEL_ID="quality-tiktok", PEAKCUT_AI_KEY="",
-                  PEAKCUT_LOW_RESOURCE="1", PEAKCUT_OUT_FPS="12", OPENBLAS_NUM_THREADS="1")
+                  PEAKCUT_LOW_RESOURCE="1", PEAKCUT_OUT_FPS="12", PEAKCUT_VOICE="0", OPENBLAS_NUM_THREADS="1")
 sys.path.insert(0, ".")
 from studio import accounts, auth, brain, buffer, creators, ctx, db, jobs, live, media, quality, render, speaker, transcribe, watchlist
 

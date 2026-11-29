@@ -14,7 +14,7 @@ import numpy as np
 work = tempfile.TemporaryDirectory(prefix="pc-mixed-audio-")
 os.environ.update(PEAKCUT_DATA=work.name, DATABASE_URL="", PEAKCUT_ACCOUNTS="0", PEAKCUT_LOW_RESOURCE="1",
                   PEAKCUT_OUT_FPS="12", PEAKCUT_AI_KEY="", PEAKCUT_AI_KEY_FILE="", PEAKCUT_AI_MODELS="",
-                  PEAKCUT_ASR_URL="", OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
+                  PEAKCUT_ASR_URL="", PEAKCUT_VOICE="0", OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
 sys.path.insert(0, ".")
 from studio import brain, ctx, jobs, media, render, speaker, transcribe
 
