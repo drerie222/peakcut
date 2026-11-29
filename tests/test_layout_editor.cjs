@@ -30,8 +30,13 @@ const job = { id:"synthetic-job", kind:"video", status:"done", title:"Synthetic 
       if (url.pathname.startsWith("/app/")) return route.fulfill({body:html, contentType:"text/html"});
       if (url.pathname === "/api/status") return route.fulfill({json:{user:{name:"Fixture"}, links:{}, draft_only:true,
         styles:{clean:"Clean"}, layouts, ai:{ready:true}}});
-      if (url.pathname === "/api/sync") return route.fulfill({json: url.searchParams.get("v") === String(version) ? {v:version}
-        : {v:version, creators:[], jobs:[job], accounts:[], unread:0}});
+      if (url.pathname === "/api/sync") {
+        const same = url.searchParams.get("v") === String(version);
+        // After a remake the page asks again. Answer with no list, so that refresh cannot
+        // wipe the watchlist the test builds next.
+        if (same || version > 1) return route.fulfill({json:{v:version}});
+        return route.fulfill({json:{v:version, creators:[], jobs:[job], accounts:[], unread:0}});
+      }
       if (url.pathname === "/api/jobs/synthetic-job/clips/clip01/render" && req.method() === "POST") {
         update = req.postDataJSON();
         clip.layout = update.layout;
