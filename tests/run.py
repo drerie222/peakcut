@@ -29,6 +29,7 @@ def main() -> int:
            "GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": "", "GOOGLE_CLIENT_FILE": "", "PYTHONUNBUFFERED": "1",
            "PEAKCUT_AI_KEY": "", "PEAKCUT_AI_KEY_FILE": "", "PEAKCUT_AI_MODELS": "",
            "BUFFER_API_KEY": "",
+           "PEAKCUT_QUALITY_SPARE": "0",
            "PEAKCUT_UPLOAD_PART_MB": "5", "PEAKCUT_MAX_UPLOAD_MB": "64"}
     log = data / "server.log"
     failed = []
@@ -65,6 +66,7 @@ def main() -> int:
                 ("streamer voice against game dialogue", ["tests/test_voice.py"]),
                 ("spoken triggers on a gaming stream", ["tests/test_gaming_triggers.py"]),
                 ("full gameplay TikTok layout and rendering", ["tests/test_full_gameplay.py"]),
+                ("clearer encode when the processor has room", ["tests/test_quality_spare.py"]),
                 ("24x7 quotas, capture and recovery", ["tests/test_24x7.py"]),
                 ("quiet gaming scenes", ["tests/test_quiet_reviews.py"]),
                 ("Hetzner scheduling, resource limits, retention and drafts", ["tests/test_hetzner.py"]),

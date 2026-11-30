@@ -1,6 +1,6 @@
 # PeakCut-Roadmap
 
-Stand: 29. November 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster, Aufbewahrung, die Plattenbremse, zwei Aufnahmeplätze, das Schließen von Pull Request #2, die lokalen Trigger-Wörter, der behaltene Live-Mix und Sprecher-Untertitel nur bei passendem Stimmabdruck.
+Stand: 30. November 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster, Aufbewahrung, die Plattenbremse, zwei Aufnahmeplätze, das Schließen von Pull Request #2, die lokalen Trigger-Wörter, der behaltene Live-Mix, Sprecher-Untertitel nur bei passendem Stimmabdruck und die klarere Kodierung, wenn die CPU Luft hat.
 
 Jede Zeile ist eine Aufgabe zum Abhaken. Aufwand meint den Umfang der Änderung, keine Kalenderdauer.
 
@@ -61,10 +61,10 @@ Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen ec
   - Kosten: etwas CPU auf dem einen ASR-Thread. Kein neuer Dienst, kein zusätzlicher KI-Aufruf
   - Server: nein. Die eine Modellkopie auf 4 GB bleibt die einzige
 
-- [ ] **Qualitätsstufe, wenn die CPU Luft hat.** Heute immer `veryfast`, CRF 21, ein Lautheitsdurchgang, im Hetzner-Profil 24 fps (`M6`). Erst messen (`tests/benchmark_small.py` auf einer Kopie der Server-Limits), dann höchstens das Preset oder einen zweiten Lautheitsdurchgang anbieten, wenn `load.busy()` falsch ist. Die 24 fps auf dem kleinen Server nicht nebenbei anheben.
+- [x] **Qualitätsstufe, wenn die CPU Luft hat.** Erledigt auf diesem Branch (`M6`). Gemessen mit `python tests/benchmark_small.py --quality` auf zwei CPUs, jedes ffmpeg auf 2816 MiB Adressraum. Quelle synthetisch (1080p30, etwa 8 Mbit/s, erzeugter Ton), Ausgabe 1080×1920, 24 fps, ein Thread, CRF 21, Full Gameplay mit Facecam. Für 8 Sekunden: `veryfast` 3,0 s und 295 MiB (49,35 dB), `faster` 4,3 s und 361 MiB (49,98 dB), `fast` 5,1 s und 427 MiB (50,01 dB), `medium` 4,8 s und 495 MiB (50,05 dB). 30 Sekunden: `veryfast` 10,4 s, `faster` 16,0 s, `medium` 17,8 s. Zwei Echtzeit-Kopien blieben neben `faster` in Echtzeit, gleichzeitige Spitze 464 MiB, mit dem zweiten Lautheitsdurchgang 467 MiB. Die Messung selbst dauerte 0,2 s. Ein wechselnd lauter Ton lag in der Quelle bei −5,77 LUFS und −0,92 dBFS True Peak. Ein Durchgang endete bei −13,11 LUFS, zwei Durchgänge bei −13,99 LUFS (Ziel −14) und −8,99 dBFS. Deshalb ist die freie Stufe `faster` plus zwei Durchgänge. `medium` lohnt den Speicher nicht. Ist `load.busy()` wahr, sind weniger als 1 GB frei oder ist die Platte an der harten Grenze, bleibt es bei `veryfast` und einem Durchgang. Wird es während der Messung eng, fällt dieser Clip zurück. Endet ein klarerer Clip bei vollem Prozessor, nimmt der nächste die gewöhnliche Stufe. `PEAKCUT_QUALITY_SPARE=0` schaltet die Stufe aus. Die 24 fps im Hetzner-Profil bleiben. Compose wurde nicht geändert. Wer die Stufe auf dem Server nicht will, setzt die Variable in der Umgebung; das ist ein eigener Schritt mit Freigabe.
   - Aufwand: mittel
   - Kosten: keine
-  - Server: nein für den Versuch mit synthetischem Material. Eine andere fps- oder Preset-Vorgabe im Compose braucht Freigabe
+  - Server: nein für die Messung. Der neue Standard gilt dort erst nach dem Deploy, und der braucht Freigabe
 
 - [ ] **Review-Schlange im Dashboard enger an den Betrieb legen.** Kandidaten, Ablehnungsgrund, 429-Wartezeit und Buffer-Status gibt es schon (`docs/OPERATIONS.md`). Als Nächstes eine einzige Liste „wartet auf dich“: zurückgehaltene Entwürfe, fehlgeschlagene Schritte mit **Retry**, volle Platte. Weiter kein Autopost.
   - Aufwand: mittel (`web/index.html`, vorhandene API)
