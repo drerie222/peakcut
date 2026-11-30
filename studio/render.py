@@ -1,4 +1,5 @@
 """Turns a time range into a vertical clip: 9:16 layout, bouncy word captions, hook title, cover."""
+import json
 import re
 import shutil
 import subprocess
@@ -344,6 +345,100 @@ def _filter(layout, fg_h, facecam=None):
 
 _qsv_ok = None
 RENDER_SECONDS = 600      # one clip's video encode; far beyond normal, so a frozen encoder is stopped, not waited on
+# Ordinary encode, used whenever the machine is busy or the clearer tier is switched off.
+_LOUDNESS = "loudnorm=I=-14:TP=-1.5:LRA=11"
+_ORDINARY_PRESET = "veryfast"
+# Clearer tier, from a measurement on two CPUs with a 2816 MiB cap on each ffmpeg.
+# `faster` was the visible step. `medium` added almost no further picture quality and about 140 MiB.
+# A second loudness pass is a short audio measurement, then one video encode with a fixed gain.
+SPARE_PRESET = "faster"
+_LOUDNESS_KEYS = ("input_i", "input_lra", "input_tp", "input_thresh", "target_offset")
+_LOUDNESS_NUMBER = re.compile(r"^-?\d+(?:\.\d+)?$")
+_spare_cooling = False
+
+
+def _spare_ram_floor() -> float:
+    """Free memory the clearer encode asks for. The Hetzner profile's busy line stays lower than this."""
+    raw = config.env("PEAKCUT_QUALITY_MIN_FREE_RAM_GB", "1")
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def _machine_has_room() -> bool:
+    """True when a clearer clip will not be asked to start on a machine that is already tight."""
+    if config.env("PEAKCUT_QUALITY_SPARE", "1") == "0":
+        return False
+    if load.busy() or load.render_disk_full():
+        return False
+    return load.ram_free_gb() >= _spare_ram_floor()
+
+
+def _begin_spare() -> bool:
+    """Choose the tier for this one clip. The choice is not revisited halfway through the encode.
+
+    If the previous clearer clip filled the processor, this clip uses the ordinary tier even when the
+    processor has cooled again. That keeps two slow encodes from following each other. The check does
+    not wait: a recording must never sit behind this decision.
+    """
+    global _spare_cooling
+    if _spare_cooling:
+        _spare_cooling = False
+        return False
+    return _machine_has_room()
+
+
+def _note_spare(used: bool):
+    """Remember a clearer clip that ended while the processor was full, so the next clip steps down."""
+    global _spare_cooling
+    if used and load.busy():
+        _spare_cooling = True
+
+
+def _measured_loudness(src: Path, start, end):
+    """Second loudness pass: measure, then a fixed gain. None means keep the single pass."""
+    try:
+        probe = subprocess.run(
+            ["ffmpeg", "-v", "info", *load.ffmpeg_threads(), "-ss", f"{start:.2f}", "-t", f"{end - start:.2f}",
+             "-i", str(src), "-vn", "-af", _LOUDNESS + ":print_format=json", "-f", "null", "-"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            creationflags=NO_WINDOW, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if probe.returncode != 0:
+        return None
+    text = probe.stderr or ""
+    opening, closing = text.rfind("{"), text.rfind("}")
+    if opening < 0 or closing < opening:
+        return None
+    try:
+        stats = json.loads(text[opening:closing + 1])
+    except json.JSONDecodeError:
+        return None
+    values = []
+    for key in _LOUDNESS_KEYS:
+        raw = str(stats.get(key, "")).strip()
+        if not _LOUDNESS_NUMBER.match(raw):
+            return None
+        values.append(raw)
+    measured_i, measured_lra, measured_tp, measured_thresh, offset = values
+    return (_LOUDNESS + f":measured_I={measured_i}:measured_LRA={measured_lra}:measured_TP={measured_tp}"
+            f":measured_thresh={measured_thresh}:offset={offset}:linear=true")
+
+
+def _encode_tier(src: Path, start, end):
+    """(audio filter, x264 preset, clearer tier was used).
+
+    The measurement is the only extra step. If it fails, or the machine fills up while it runs,
+    this clip is encoded exactly as before so it still finishes promptly.
+    """
+    if not _begin_spare():
+        return _LOUDNESS, _ORDINARY_PRESET, False
+    measured = _measured_loudness(src, start, end)
+    if not measured or not _machine_has_room():
+        return _LOUDNESS, _ORDINARY_PRESET, False
+    return measured, SPARE_PRESET, True
 
 
 def render_clip(src: Path, out_dir: Path, name: str, clip: dict, words: list, src_w: int, src_h: int, *, sar=1.0) -> dict:
@@ -398,27 +493,32 @@ def _render_in(work: Path, src: Path, out_dir: Path, name: str, start, end, layo
         shutil.copyfile(f, work / "f" / f.name)
     fc = filters + f"[v0]ass={name}.ass:fontsdir=f[v]"
     threads = load.ffmpeg_threads()
+    audio, preset, clearer = _encode_tier(src, start, end)
     filters = ["-filter_threads", str(config.FFMPEG_THREADS), "-filter_complex_threads", str(config.FFMPEG_THREADS)] if threads else []
     base = ["ffmpeg", "-y", "-v", "error", *filters, "-ss", f"{start:.2f}", "-t", f"{end - start:.2f}", *threads, "-i", str(src),
-            "-filter_complex", fc, "-map", "[v]", *soundtrack_args(), "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
+            "-filter_complex", fc, "-map", "[v]", *soundtrack_args(), "-af", audio,
             "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-movflags", "+faststart", *threads, "-pix_fmt"]
     encoders = []
     if not config.LOW_RESOURCE and _qsv_ok is not False:
         encoders.append(("qsv", ["nv12", "-c:v", "h264_qsv", "-global_quality", "23", "-preset", "fast"]))
-    encoders.append(("x264", ["yuv420p", "-c:v", "libx264", "-crf", "21", "-preset", "veryfast"]))
+    encoders.append(("x264", ["yuv420p", "-c:v", "libx264", "-crf", "21", "-preset", preset]))
     err = None
-    for label, enc in encoders:
-        p = subprocess.run(base + enc + [f"{name}.mp4"], cwd=work, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", creationflags=NO_WINDOW, timeout=RENDER_SECONDS)
-        if p.returncode == 0:
+    try:
+        for label, enc in encoders:
+            p = subprocess.run(base + enc + [f"{name}.mp4"], cwd=work, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", creationflags=NO_WINDOW, timeout=RENDER_SECONDS)
+            if p.returncode == 0:
+                if label == "qsv":
+                    _qsv_ok = True
+                break
+            err = p.stderr[-1200:]
             if label == "qsv":
-                _qsv_ok = True
-            break
-        err = p.stderr[-1200:]
-        if label == "qsv":
-            _qsv_ok = False
-    else:
-        raise RuntimeError(f"Render failed: {err}")
+                _qsv_ok = False
+        else:
+            raise RuntimeError(f"Render failed: {err}")
+    finally:
+        # A clearer clip that filled the processor steps the next clip back, including when this one was stopped.
+        _note_spare(clearer)
     cover_t = min(1.2, (end - start) / 2)
     run(["ffmpeg", "-y", "-v", "error", "-ss", f"{cover_t:.2f}", *threads, "-i", f"{name}.mp4", "-frames:v", "1",
          "-q:v", "3", f"{name}.jpg"], cwd=work)

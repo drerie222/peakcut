@@ -1,6 +1,6 @@
 # PeakCut-Bestandsaufnahme
 
-Stand: 29. November 2026. Geprüft wurde `main` bei Commit `c660fd8` (*Gemischten Live-Ton im Gaming-Clip behalten*, 29. November 2026). Ein Gaming-Clip mit nur einer gemischten Spur behält diesen Live-Ton. Untertitel daraus gibt es, wenn ein gespeicherter Stimmabdruck des Kanals passt. Der übrige Text beschreibt den Stand davor, soweit die folgenden Absätze ihn nicht nachziehen. Diese Datei beschreibt keinen laufenden Produktionsserver: es wurde keine Verbindung zu Hetzner aufgebaut, kein echtes Secret benutzt und nichts veröffentlicht.
+Stand: 30. November 2026. Geprüft wurde `main` bei Commit `c660fd8` (*Gemischten Live-Ton im Gaming-Clip behalten*, 29. November 2026), danach die klarere Kodierung auf diesem Branch. Ein Gaming-Clip mit nur einer gemischten Spur behält diesen Live-Ton. Untertitel daraus gibt es, wenn ein gespeicherter Stimmabdruck des Kanals passt. Hat die Maschine Luft, wird der Clip mit Preset `faster` und zwei Lautheitsdurchgängen kodiert; sonst bleibt es bei `veryfast` und einem Durchgang. Der übrige Text beschreibt den Stand davor, soweit die folgenden Absätze ihn nicht nachziehen. Diese Datei beschreibt keinen laufenden Produktionsserver: es wurde keine Verbindung zu Hetzner aufgebaut, kein echtes Secret benutzt und nichts veröffentlicht.
 
 Die jüngeren Betriebshandbücher in diesem Repo sind Deutsch (`HETZNER.md`, `docs/OPERATIONS.md`). README, `GAMING.md` und `DEPLOY.md` sind Englisch. Diese Bestandsaufnahme ist deshalb Deutsch.
 
@@ -38,7 +38,7 @@ Die Gaming-, Hetzner-, Buffer- und Discord-Arbeit liegt in den Fork-Commits ab d
 | Discord-Webhooks | Funktioniert, wenn konfiguriert | `studio/discord_clips.py`. Drei URLs: `DISCORD_CLIPS_WEBHOOK_URL`, `DISCORD_LIVE_WEBHOOK_URL`, `DISCORD_STATUS_WEBHOOK_URL`. Leer heißt aus. Versand im Hintergrund, ein Eintrag pro Clip, höchstens drei Versuche. Nur HTTPS auf `discord.com`. |
 | Buffer-Integration für TikTok-Entwürfe | Funktioniert bis zum Entwurf | `studio/buffer.py`, GraphQL an `api.buffer.com`, `saveToDraft: true`. Kein automatisches Veröffentlichen. Hetzner setzt `PEAKCUT_DRAFT_ONLY=1`. Watchlist-Clips laufen über `studio/watchlist.py` `export_round`, nach Qualitätsprüfung. Der Videolink ist öffentlich, solange der Entwurf diese Version meint (`/pub/buffer/`). |
 | Ressourcenprofil für den kleinen Server | Umgesetzt, Aufnahme synthetisch gemessen | `studio/load.py` bremst bei CPU, freiem RAM und Platte. Hetzner-Limits: App 1,5 vCPU / 2816 MiB, DB 0,3 / 384 MiB, Caddy 0,15 / 96 MiB, 12 GB harte Reserve, zweite Aufnahme pausiert unter 16 GB frei, Rohdateien 168 Stunden, fertige Clips 14 Tage, Prüfung und Entwürfe 30 Tage, Ordnerbudget 40 GB, Ausgabe 24 fps, ein ASR-Thread, ein Encoder-Thread. Die Messung von zwei Stream-Kopien plus einem Render steht in `HETZNER.md`. Sie lief auf zwei CPUs mit synthetischem Material, nicht auf dem Hetzner-Host. |
-| Umfangreiche Tests | Funktioniert | `tests/run.py`. Auf `503c5f6`: 28 Gruppen, 698 bestanden. Nach #11: 29 Gruppen, 737. Mit den ruhigen Bildfenstern: 30 Gruppen, 765. Mit Aufbewahrung und zwei Plätzen: 30 Gruppen, 788. Mit den Trigger-Wörtern: 31 Gruppen, 835. Mit dem behaltenen Live-Mix: 32 Gruppen, 846. Dieser Stand: 33 Gruppen, 862 bestanden, 0 fehlgeschlagen. Details unten. |
+| Umfangreiche Tests | Funktioniert | `tests/run.py`. Auf `503c5f6`: 28 Gruppen, 698 bestanden. Nach #11: 29 Gruppen, 737. Mit den ruhigen Bildfenstern: 30 Gruppen, 765. Mit Aufbewahrung und zwei Plätzen: 30 Gruppen, 788. Mit den Trigger-Wörtern: 31 Gruppen, 835. Mit dem behaltenen Live-Mix: 32 Gruppen, 846. Mit dem behaltenen Live-Mix und der Stimme: 33 Gruppen, 862. Dieser Stand: 34 Gruppen, 878 bestanden, 0 fehlgeschlagen. Details unten. |
 
 ## Fokus
 
@@ -71,14 +71,14 @@ Tote oder unbenutzte Stellen: `Session._chat_spike` ist entfernt. `auto_jump_pct
 | | Ist-Zustand |
 |---|---|
 | Ausgabe | 1080×1920. Standard 30 fps, Hetzner-Profil 24 fps (`PEAKCUT_OUT_FPS`). |
-| Bild | `libx264`, CRF 21, Preset `veryfast`, yuv420p. Optional `h264_qsv` nur wenn `PEAKCUT_LOW_RESOURCE` aus ist und die Probe klappt. Kein NVENC, kein VAAPI. |
-| Ton | AAC 160 kbit/s, 48 kHz, ein Durchgang `loudnorm=I=-14:TP=-1.5:LRA=11`. |
+| Bild | `libx264`, CRF 21, yuv420p. Gewöhnlich Preset `veryfast`. Hat die Maschine Luft, Preset `faster` (`PEAKCUT_QUALITY_SPARE`, Standard an; `0` stellt `veryfast` wieder her). Optional `h264_qsv` nur wenn `PEAKCUT_LOW_RESOURCE` aus ist und die Probe klappt. Kein NVENC, kein VAAPI. Die 24 fps im Hetzner-Profil bleiben. |
+| Ton | AAC 160 kbit/s, 48 kHz. Gewöhnlich ein Durchgang `loudnorm=I=-14:TP=-1.5:LRA=11`. Dieselbe freie Maschine misst den Ton kurz und setzt dann eine feste Verstärkung. |
 | Aufnahme | Bis 1080p60, Stream-Copy, bei Verbindungsfehlern runter bis 720p oder 480p. Die Analyse dekodiert extra nach 16 kHz mono. |
 | Layouts | `full_gameplay` (Standard für erkanntes Gaming und die Watchlist), `gameplay` (unscharfer Rand plus Facecam), `blur`, `zoom`, `crop`. `studio/render.py` `choose_layout`. |
 | Facecam im TikTok-Layout | Eigene Fläche über dem Spiel. Eine bereits eingebrannte Kamera bleibt im Spielbild zusätzlich sichtbar (`docs/FULL_GAMEPLAY_TIKTOK.md`). |
 | Schnitt | Schwarzer Anfang wird gesucht. Clips in stehenden Stellen können verworfen werden. Gaming-Entwürfe brauchen sichtbare Bewegung und einen belegten Höhepunkt. |
 
-Das ist ein brauchbarer CPU-Export, kein zweiter Schnitt mit hohem Preset und kein echtes Reframing der Aktion im Spiel. Die Qualitätsbeispiele in `docs/examples/` sind synthetisch.
+Das ist ein brauchbarer CPU-Export, kein Hardware-Encoder und kein echtes Reframing der Aktion im Spiel. Die klarere Stufe ist der gemessene Schritt, nicht `medium`: auf dem synthetischen Bild etwa 0,6 dB näher am gefilterten Bild, und bei einem wechselnd lauten Ton etwa 0,9 LU näher an −14 LUFS. `medium` lag nur 0,07 dB über `faster` und brauchte etwa 140 MiB mehr. Luft heißt: `load.busy()` ist falsch, mindestens 1 GB Speicher ist frei (`PEAKCUT_QUALITY_MIN_FREE_RAM_GB`) und die Platte liegt über der harten Grenze. Wird es während der kurzen Lautheitsmessung eng, nimmt dieser Clip die gewöhnliche Stufe. Endet ein klarerer Clip bei vollem Prozessor, nimmt der nächste die gewöhnliche Stufe, ohne den laufenden Encode abzubrechen. Die Qualitätsbeispiele in `docs/examples/` sind synthetisch. Die Zahlen stehen in `HETZNER.md`.
 
 ### Untertitel
 
@@ -117,7 +117,7 @@ Was nicht von allein läuft:
 
 Bewusst knapp für 4 GB: eine Modellkopie, ein Thread, ein Encoder-Thread, zwei Aufnahmen, eine Render-Spur, keine Container-Swap-Datei, Logs 10 MB × 3. `OPENBLAS_NUM_THREADS` und `OMP_NUM_THREADS` sind 1. Eine zweite Aufnahme ist Stream-Kopie und liegt in der Messung bei etwa 1 % eines Kerns und 53 MiB. Der Render bleibt der schwere Teil und läuft allein.
 
-Die letzten Messungen in `HETZNER.md` und `docs/OPERATIONS.md` stammen aus einem Cloud-Container mit zwei CPUs und 2,75 GiB Adressraum, nicht vom Hetzner-Host: etwa 0,9–1,3 GiB RSS für Parakeet plus Render, Render gröber in der Größenordnung von einer halben bis einer Minute für eine knappe Minute Clip. Gemeinsames Container-RAM, Shared-CPU über Stunden und echte Plattformstreams sind dort als offen markiert. Diese Bestandsaufnahme hat `tests/benchmark_small.py` nicht erneut ausgeführt.
+Die letzten Messungen in `HETZNER.md` und `docs/OPERATIONS.md` stammen aus einem Cloud-Container mit zwei CPUs, nicht vom Hetzner-Host: etwa 0,9–1,3 GiB RSS für Parakeet plus Render, Render gröber in der Größenordnung von einer halben bis einer Minute für eine knappe Minute Clip. Die Kodierstufen wurden hier erneut mit `tests/benchmark_small.py --quality` gemessen, auf zwei CPUs und mit 2816 MiB Adressraum je ffmpeg. Gemeinsames Container-RAM, Shared-CPU über Stunden und echte Plattformstreams sind dort als offen markiert.
 
 30 gleichzeitige Aufnahmen passen nicht in dieses Profil. Zwei Plätze decken die stärksten Kanäle ab, der Rest wartet. Ein deutlich stärkerer Stream kann den schwächeren Platz übernehmen. Parallel virale Momente auf den übrigen Kanälen gehen verloren, bis ein Platz frei wird.
 
@@ -125,7 +125,7 @@ Die letzten Messungen in `HETZNER.md` und `docs/OPERATIONS.md` stammen aus einem
 
 Umgebung dieser Prüfung: Python 3.12.3, ffmpeg 6.1.1, Abhängigkeiten aus `requirements.txt`. `python -m compileall -q studio tests` endete mit Code 0. Es gibt kein Ruff, Flake8, Mypy oder Coverage-Setup. Eine Abdeckungszahl existiert deshalb nicht.
 
-`python tests/run.py` endete auf `503c5f6` mit Code 0, 698 bestandene Prüfungen in 28 Gruppen. Der Runner zählt Zeilen, die mit `PASS` beginnen. Übersprungene Prüfungen kennt er nicht; im Protokoll stand keine. Pull Request #11: 737 bestanden, 29 Gruppen. Mit den ruhigen Bildfenstern: 765, 30 Gruppen. Mit Aufbewahrung und zwei Plätzen: 788, 30 Gruppen. Mit den Trigger-Wörtern: 835, 31 Gruppen. Mit dem behaltenen Live-Mix: 846, 32 Gruppen. Dieser Branch, Python 3.12.3 und ffmpeg 6.1.1: 862 bestanden, 0 fehlgeschlagen, 33 Gruppen. Neu gegenüber 846 ist die Gruppe zur Stimme gegen Spieldialog (16). Die übrigen Zähler sind dieselben.
+`python tests/run.py` endete auf `503c5f6` mit Code 0, 698 bestandene Prüfungen in 28 Gruppen. Der Runner zählt Zeilen, die mit `PASS` beginnen. Übersprungene Prüfungen kennt er nicht; im Protokoll stand keine. Pull Request #11: 737 bestanden, 29 Gruppen. Mit den ruhigen Bildfenstern: 765, 30 Gruppen. Mit Aufbewahrung und zwei Plätzen: 788, 30 Gruppen. Mit den Trigger-Wörtern: 835, 31 Gruppen. Mit dem behaltenen Live-Mix: 846, 32 Gruppen. Mit der Stimme gegen Spieldialog: 862, 33 Gruppen. Dieser Branch, Python 3.12.3 und ffmpeg 6.1.1: 878 bestanden, 0 fehlgeschlagen, 34 Gruppen. Neu gegenüber 862 ist die Gruppe zur klareren Kodierung (16). Die übrigen Zähler sind dieselben.
 
 | Gruppe | Bestanden |
 |---|---:|
@@ -147,6 +147,7 @@ Umgebung dieser Prüfung: Python 3.12.3, ffmpeg 6.1.1, Abhängigkeiten aus `requ
 | streamer voice against game dialogue | 16 |
 | spoken triggers on a gaming stream | 47 |
 | full gameplay TikTok layout and rendering | 25 |
+| clearer encode when the processor has room | 16 |
 | 24x7 quotas, capture and recovery | 31 |
 | quiet gaming scenes | 28 |
 | Hetzner scheduling, resource limits, retention and drafts | 54 |
@@ -162,7 +163,7 @@ Umgebung dieser Prüfung: Python 3.12.3, ffmpeg 6.1.1, Abhängigkeiten aus `requ
 | the storage folder: full drive, open, move | 20 |
 | security: visitor address, email addresses, Google sign-in, prompts | 21 |
 | long logs, the machine monitor, failed recordings, admin day totals | 9 |
-| **Summe** | **862 bestanden, 0 fehlgeschlagen, 0 übersprungen** |
+| **Summe** | **878 bestanden, 0 fehlgeschlagen, 0 übersprungen** |
 
 Die Gruppe „fresh installs“ hat das Sprachmodell einmal in den Wegwerf-Datenordner geladen und der Runner hat den Ordner danach gelöscht. Buffer, Discord, KI und Plattformen bleiben in der Suite simuliert. Medien sind synthetisch (ffmpeg-Testbilder), keine fremden Streams.
 
@@ -172,7 +173,7 @@ Nebenbei im Protokoll, ohne Fehlschlag: eine Starlette-Warnung, dass `httpx` mit
 
 `HETZNER.md` und `docs/OPERATIONS.md` nennen keine feste Prüfungszahl mehr. Sie verweisen auf `python tests/run.py`, damit 623 und 642 nicht wieder als aktueller Stand gelesen werden. Die Messwerte zu Zeit und Speicher in `docs/OPERATIONS.md` bleiben die des damaligen Laufs.
 
-Nicht Teil von `tests/run.py`: `tests/benchmark_small.py` wurde hier nicht erneut ausgeführt. Die Stimmtrennung lief auf zwei CPUs (`taskset -c 0,1`). 15 Sekunden: 1,6 s, Spitze 621 MiB. 90 Sekunden am Stück: 3,9 s, Spitze 1778 MiB, deshalb in 15-Sekunden-Stücke geteilt: 4,7 s, Spitze 787 MiB. Dieselbe synthetische Stimme lag danach bei etwa 0,82–0,89, eine andere unter etwa 0,66, beide zugleich bei etwa 0,71. Ein Bett, das lauter ist als die Stimme, schob beide auf etwa 0,79 und bekommt keine Untertitel.
+Nicht Teil von `tests/run.py`: `tests/benchmark_small.py --quality` lief auf zwei CPUs mit synthetischem Bild und Ton. Die Zahlen stehen bei der Videoqualität und in `HETZNER.md`. Der Parakeet-Lauf dieses Skripts wurde hier nicht erneut ausgeführt. Die Stimmtrennung lief auf zwei CPUs (`taskset -c 0,1`). 15 Sekunden: 1,6 s, Spitze 621 MiB. 90 Sekunden am Stück: 3,9 s, Spitze 1778 MiB, deshalb in 15-Sekunden-Stücke geteilt: 4,7 s, Spitze 787 MiB. Dieselbe synthetische Stimme lag danach bei etwa 0,82–0,89, eine andere unter etwa 0,66, beide zugleich bei etwa 0,71. Ein Bett, das lauter ist als die Stimme, schob beide auf etwa 0,79 und bekommt keine Untertitel.
 
 ## GitHub, Pull Requests, CI
 
@@ -218,7 +219,7 @@ Schweregrade: hoch = verbiegt das Ziel oder kann Daten und Kosten treffen. Mitte
 | M3 | mittel | `PEAKCUT_ACCOUNTS` ist im Code `0`. Das Image lauscht auf `0.0.0.0` (`Dockerfile`). Compose bindet die App an `127.0.0.1` und setzt Anmeldung an; das Hetzner-Profil zusätzlich Registrierung aus. Ein Container ohne dieses Compose, mit Anmeldung aus und offenem Port, ist das ganze Studio samt KI-Key. Der Start warnt davor (`studio/server.py`). |
 | M4 | mittel | `PEAKCUT_TRUST_PROXY=1` und `forwarded_allow_ips="*"` (`Dockerfile`, `studio/server.py`). Hinter Caddy ist das richtig. Liegt Port 8765 direkt im Netz, lässt sich die Adresse für die Ratenbegrenzung fälschen. |
 | M5 | behoben | `brain.find_live_clips` ist entfernt. `_chat_spike` ist entfernt, `auto_jump_pct` steuert `_watch_spikes`, `GAMING.md` nennt den laufenden Wächter, und die Handbücher nennen keine feste Testzahl mehr. |
-| M6 | mittel | Bildcodec ist `veryfast` / CRF 21, Hetzner auf 24 fps, Lautheit in einem Durchgang. Für eine kleine CPU sinnvoll, für „hohe“ Shorts-Qualität knapp. Hardware-Encoding auf dem kleinen Server fehlt, weil keine GPU im Profil ist. |
+| M6 | behoben | Hat die Maschine Luft, kodiert PeakCut mit `faster` und zwei Lautheitsdurchgängen. Sonst bleibt `veryfast`, CRF 21, ein Durchgang. Die 24 fps im Hetzner-Profil sind unverändert. Hardware-Encoding bleibt ein eigener Punkt, weil das kleine Profil keine GPU hat. |
 | N1 | niedrig | Keine Shell-Injection gefunden: ffmpeg, ffprobe und yt-dlp laufen mit Argumentlisten, ohne `shell=True`. Download-URLs müssen Hosts aus `PEAKCUT_ALLOWED_SITES` sein (YouTube, Twitch, Kick). Job- und Dateinamen sind eng geprüft. |
 | N2 | niedrig | Prompt-Text aus Videos geht durch `brain._safe` (Steuerzeichen, Länge, `<`). Das ist eine Begrenzung, kein vollständiger Schutz vor einem bösartigen Transkript. |
 | N3 | behoben | PR #2 ist am 28. November 2026 geschlossen und nicht gemergt. Die Discord-Funktion liegt auf `main`. Der alte Branch kann nicht mehr in den neueren Stand gemergt werden. |

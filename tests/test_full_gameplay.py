@@ -12,7 +12,8 @@ from PIL import Image, ImageDraw
 
 work = tempfile.TemporaryDirectory(prefix="pc-full-gameplay-")
 os.environ.update(PEAKCUT_DATA=work.name, DATABASE_URL="", PEAKCUT_LOW_RESOURCE="1",
-                  PEAKCUT_OUT_FPS="12", PEAKCUT_AI_KEY="", PEAKCUT_AI_MODELS="", BUFFER_API_KEY="")
+                  PEAKCUT_OUT_FPS="12", PEAKCUT_QUALITY_SPARE="0", PEAKCUT_AI_KEY="", PEAKCUT_AI_MODELS="",
+                  BUFFER_API_KEY="")
 sys.path.insert(0, ".")
 from studio import auth, buffer, creators, ctx, db, jobs, live, media, quality, render, speaker
 

@@ -208,6 +208,12 @@ def memory_low() -> bool:
     return _state["ram_free"] < MIN_FREE_RAM_GB
 
 
+def ram_free_gb() -> float:
+    """Gigabytes still free, from the same sample `busy` uses."""
+    start()
+    return _state["ram_free"]
+
+
 def render_disk_full() -> bool:
     return disk_full() or _state.get("render_free", 99) < MIN_FREE_DISK_GB
 
