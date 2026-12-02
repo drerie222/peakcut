@@ -1,6 +1,6 @@
 # PeakCut-Roadmap
 
-Stand: 30. November 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster, Aufbewahrung, die Plattenbremse, zwei Aufnahmeplätze, das Schließen von Pull Request #2, die lokalen Trigger-Wörter, der behaltene Live-Mix, Sprecher-Untertitel nur bei passendem Stimmabdruck und die klarere Kodierung, wenn die CPU Luft hat.
+Stand: 2. Dezember 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster, Aufbewahrung, die Plattenbremse, zwei Aufnahmeplätze, das Schließen von Pull Request #2, die lokalen Trigger-Wörter, der behaltene Live-Mix, Sprecher-Untertitel nur bei passendem Stimmabdruck, die klarere Kodierung, wenn die CPU Luft hat, und die drei offenen Punkte M2–M4 vor dem ersten Deploy.
 
 Jede Zeile ist eine Aufgabe zum Abhaken. Aufwand meint den Umfang der Änderung, keine Kalenderdauer.
 
@@ -38,6 +38,11 @@ Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen ec
   - Aufwand: klein
   - Kosten: keine
   - Server: nein
+
+- [x] **Offene Punkte M2–M4 vor dem ersten Deploy schließen.** Erledigt auf diesem Branch. Ohne Anmeldung startet PeakCut nur noch auf diesem Computer (`127.0.0.1`, `::1`, `localhost`). Eine andere Adresse bricht den Start ab und beantwortet auch keinen Request, solange `PEAKCUT_ALLOW_OPEN_BIND` nicht genau `1` ist (`M3`). `X-Forwarded-For` gilt nur noch, wenn `PEAKCUT_TRUST_PROXY=1` ist und die Verbindung von einem Proxy in `PEAKCUT_TRUSTED_PROXIES` kommt. Ohne diese Liste zählt nur dieser Rechner. Das Docker-Image nennt zusätzlich die privaten Netze, lässt aber das eigene Gateway aus, damit ein veröffentlichter Port die Adresse für die Ratenbegrenzung nicht erfinden kann. Caddy im selben Netz bleibt vertrauenswürdig (`M4`). Der öffentliche Buffer-Link `/pub/buffer/{token}.mp4` gilt 24 Stunden (`PEAKCUT_BUFFER_LINK_HOURS`, 1 bis 168), und er endet früher beim Widerruf, beim Löschen oder Neutrendern des Clips und wenn eine Statusprüfung den Entwurf als veröffentlicht sieht (`M2`). Compose und Caddyfile sind unverändert. Ein schon laufender Entwurf behält seinen Link für eine Lebensdauer ab dem Update, nicht für immer.
+  - Aufwand: klein
+  - Kosten: keine
+  - Server: nein für den Code. Wirkt dort erst nach dem Deploy, und der braucht Freigabe. Danach keine neue Pflicht-Variable. Wer hinter einem Proxy auf dem Host jede Besucheradresse behalten will, setzt `PEAKCUT_TRUSTED_PROXIES` auf das Gateway, und nur weil der Port an `127.0.0.1` gebunden ist.
 
 - [x] **Pull Request #2 schließen, nicht mergen.** Geschlossen am 28. November 2026, nicht gemergt. Die Discord-Nachrichten sind auf `main`. Der Branch bleibt der Stand vom 18. November (`N3`).
   - Aufwand: klein, nur GitHub

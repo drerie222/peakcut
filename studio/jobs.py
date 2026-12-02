@@ -409,7 +409,11 @@ def delete(jid):
             _by_user.get(job["user"], {}).pop(jid, None)
     if job:
         ctx.bump(job["user"])
-        shutil.rmtree(job["dir"], ignore_errors=True)
+        try:
+            from . import buffer
+            buffer.forget_download(job.get("user") or "", jid)
+        finally:
+            shutil.rmtree(job["dir"], ignore_errors=True)
     return bool(job)
 
 

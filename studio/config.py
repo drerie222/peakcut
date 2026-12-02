@@ -171,6 +171,22 @@ def buffer_api_key() -> str:
     return env("BUFFER_API_KEY", "").strip()
 
 
+def buffer_link_seconds() -> float:
+    """How long Buffer may fetch a clip through its public link.
+
+    One day unless PEAKCUT_BUFFER_LINK_HOURS says otherwise. Less than an hour becomes an hour,
+    more than a week becomes a week, and a value that is not a number stays at one day.
+    Zero does not mean "forever": the link always expires."""
+    raw = (env("PEAKCUT_BUFFER_LINK_HOURS", "24") or "24").strip()
+    try:
+        hours = float(raw)
+    except ValueError:
+        hours = 24.0
+    if hours != hours or hours == float("inf"):
+        hours = 24.0
+    return min(168.0, max(1.0, hours)) * 3600.0
+
+
 # The two buttons along the top of the dashboard: the project's code, and where to follow its maker (feedback goes
 # there too). The code button and the "is there a newer PeakCut?" check are the same repository, so a fork sets
 # that once. Where to follow the maker is separate: leave it empty to hide that button.

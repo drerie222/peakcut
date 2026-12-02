@@ -3,6 +3,7 @@ import os
 import secrets
 import sys
 import tempfile
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -117,6 +118,9 @@ def test_routes(admin, guest, member, job):
               and post.call_count == 2)
         clip["version"] = 2
         check("a remake invalidates the old link", guest.get(token_path).status_code == 404)
+        with db.engine.connect() as cn:
+            left = cn.execute(sa.select(db.buffer_drafts.c.media_hash).where(db.buffer_drafts.c.clip_id == "clip01")).scalar()
+        check("a remake forgets the public link", left is None)
         clip["version"] = 1
         check("revoking the file link keeps the draft and its duplicate protection",
               admin.delete(path, headers=ORIGIN).json() == {"state": "draft", "video_link": False}
@@ -134,7 +138,7 @@ def test_errors(client, job):
     path, _ = new_clip(job, "rate-limit")
     other, _ = new_clip(job, "other")
     waits = []
-    clock = SimpleNamespace(monotonic=lambda: 10 + sum(waits), sleep=waits.append)
+    clock = SimpleNamespace(monotonic=lambda: 10 + sum(waits), sleep=waits.append, time=time.time)
     with (patch.dict(os.environ, BUFFER_API_KEY=KEY), patch.object(buffer, "time", clock),
           patch.object(buffer, "_retry_at", 0), patch.object(buffer.httpx, "post") as post):
         post.side_effect = [channel(), httpx.Response(429, headers={"Retry-After": "3"}),
@@ -177,6 +181,93 @@ def test_errors(client, job):
               client.post(wrong, headers=ORIGIN).status_code == 502 and client.get(wrong).json()["state"] == "unconfirmed")
 
 
+def _draft_link(post, result_path):
+    video_url = post.call_args.kwargs["json"]["variables"]["video"]
+    return video_url, urlsplit(video_url).path
+
+
+def test_link_lifetime(admin, guest, job):
+    with patch.dict(os.environ, PEAKCUT_BUFFER_LINK_HOURS="2"):
+        check("the public link lifetime can be set in hours", config.buffer_link_seconds() == 2 * 3600)
+    with patch.dict(os.environ, PEAKCUT_BUFFER_LINK_HOURS="0"):
+        check("a lifetime of zero still expires", config.buffer_link_seconds() == 3600)
+    with patch.dict(os.environ, PEAKCUT_BUFFER_LINK_HOURS="9999"):
+        check("a lifetime cannot be longer than a week", config.buffer_link_seconds() == 168 * 3600)
+    with patch.dict(os.environ, PEAKCUT_BUFFER_LINK_HOURS="nope"):
+        check("a lifetime that is not a number stays at one day", config.buffer_link_seconds() == 24 * 3600)
+
+    path, _ = new_clip(job, "expires")
+    with patch.dict(os.environ, BUFFER_API_KEY=KEY), patch.object(buffer.httpx, "post") as post:
+        post.side_effect = [channel(), saved()]
+        made = admin.post(path, headers=ORIGIN)
+        video_url, token_path = _draft_link(post, path)
+        token = token_path.rsplit("/", 1)[-1].removesuffix(".mp4")
+        with db.engine.connect() as cn:
+            until = cn.execute(sa.select(db.buffer_drafts.c.media_expires_at).where(
+                db.buffer_drafts.c.media_hash == buffer._hash(token))).scalar()
+        span = config.buffer_link_seconds()
+        check("a new link is reachable and kept for the configured lifetime",
+              made.status_code == 200 and made.json()["video_link"] is True and guest.get(token_path).status_code == 200
+              and until and span - 30 < until - time.time() < span + 30)
+        with db.engine.begin() as cn:
+            cn.execute(db.buffer_drafts.update().where(db.buffer_drafts.c.media_hash == buffer._hash(token))
+                       .values(media_expires_at=time.time() - 5))
+        check("an expired link is refused and dropped",
+              guest.get(token_path).status_code == 404 and admin.get(path).json()["video_link"] is False)
+
+        sent_path, _ = new_clip(job, "sentclip")
+        post.side_effect = [channel(), saved()]
+        admin.post(sent_path, headers=ORIGIN)
+        _, sent_url = _draft_link(post, sent_path)
+        post.side_effect = [httpx.Response(200, json={"data": {"post": {"id": "post-test", "status": "scheduled"}}})]
+        scheduled = admin.post(sent_path + "/refresh", headers=ORIGIN)
+        check("a draft that is only scheduled keeps the link",
+              scheduled.status_code == 200 and scheduled.json().get("publication") == "scheduled"
+              and scheduled.json()["video_link"] is True and guest.get(sent_url).status_code == 200)
+        post.side_effect = [httpx.Response(200, json={"data": {"post": {"id": "post-test", "status": "sent"}}})]
+        published = admin.post(sent_path + "/refresh", headers=ORIGIN)
+        check("publishing the draft turns the link off",
+              published.status_code == 200 and published.json().get("publication") == "sent"
+              and published.json()["video_link"] is False and guest.get(sent_url).status_code == 404)
+
+        drop_path, drop_clip = new_clip(job, "dropclip")
+        post.side_effect = [channel(), saved()]
+        admin.post(drop_path, headers=ORIGIN)
+        _, drop_url = _draft_link(post, drop_path)
+        removed = admin.delete(f"/api/jobs/{job['id']}/clips/dropclip", headers=ORIGIN)
+        with db.engine.connect() as cn:
+            leftover = cn.execute(sa.select(db.buffer_drafts.c.media_hash).where(
+                db.buffer_drafts.c.clip_id == "dropclip")).scalar()
+        check("discarding the clip revokes the public link",
+              removed.status_code == 200 and leftover is None and guest.get(drop_url).status_code == 404)
+        # the file is gone with the clip; putting it back must not revive the old link
+        (Path(job["dir"]) / "clips" / drop_clip["file"]).write_bytes(VIDEO)
+        job["clips"].append(drop_clip)
+        check("restoring the file does not revive a discarded link", guest.get(drop_url).status_code == 404)
+        job["clips"].pop()
+
+
+def test_old_database_gains_expiry():
+    path = Path(data.name) / "old-buffer.db"
+    eng = sa.create_engine("sqlite:///" + path.as_posix())
+    with eng.begin() as cn:
+        cn.execute(sa.text(
+            "CREATE TABLE buffer_drafts (user_id VARCHAR NOT NULL, job_id VARCHAR NOT NULL, "
+            "clip_id VARCHAR NOT NULL, channel_id TEXT NOT NULL, version INTEGER NOT NULL, "
+            "media_hash VARCHAR, post_id TEXT, PRIMARY KEY (user_id, job_id, clip_id, channel_id))"))
+        cn.execute(sa.text(
+            "INSERT INTO buffer_drafts (user_id, job_id, clip_id, channel_id, version, media_hash) "
+            "VALUES ('u','j','c','ch',1,'abc')"))
+    when = 1_700_000_000.0
+    db.ensure_buffer_link_expiry(eng, now=when)
+    db.ensure_buffer_link_expiry(eng, now=when + 100000)
+    with eng.connect() as cn:
+        until = cn.execute(sa.text("SELECT media_expires_at FROM buffer_drafts")).scalar()
+    eng.dispose()
+    check("an older database gives existing links one lifetime and does not extend it",
+          until == when + config.buffer_link_seconds())
+
+
 def main():
     db.init()
     owner, _ = auth._create("owner@example.test", "Owner")
@@ -196,6 +287,8 @@ def main():
         job = jobs.create({"type": "file", "name": "source.mp4"}, {}, enqueue=False)
         (Path(job["dir"]) / "clips").mkdir()
     test_routes(admin, guest, reader, job)
+    test_link_lifetime(admin, guest, job)
+    test_old_database_gains_expiry()
     test_errors(admin, job)
 
 

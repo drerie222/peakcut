@@ -4,10 +4,13 @@ Public pages:  /  /login  /signup          The app:  /app  (signed-in users only
 Everything under /api, /media and /oauth needs a session, except /api/auth/* and /api/public."""
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
 import shutil
+import socket
+import struct
 import threading
 import time
 from pathlib import Path
@@ -100,6 +103,11 @@ class Gate:
             no_keep = {"Cache-Control": "private, no-store"}      # never kept by a browser or CDN
             resp = RedirectResponse(redirect, 303, headers=no_keep) if redirect else JSONResponse({"detail": msg}, status, headers=no_keep)
             await resp(scope, receive, send)
+
+        # Sign-in off is only for this computer. If the process was started another way and is
+        # listening further out, answer nothing rather than open the studio.
+        if open_without_sign_in():
+            return await deny(403, "PeakCut is not available.")
 
         if method not in ("GET", "HEAD", "OPTIONS"):
             if not _from_here(req):
@@ -254,20 +262,178 @@ def _from_cdn(addr: str) -> bool:
     return any(ip in n for n in _CDN_RANGES)
 
 
-def _ip(request: Request) -> str:
-    """The visitor's address, used for rate limits. The connection's own address, or the one the proxy in front
-    reports (PEAKCUT_TRUST_PROXY). If that connection comes from the CDN, the CDN's header names the real visitor
-    (PEAKCUT_CLIENT_IP_HEADER). The header is believed only when the CDN really sent the request, so nobody can
-    pick their own address by sending it themselves.
+def loopback_bind(host: str) -> bool:
+    """True when PeakCut is listening only on this computer."""
+    name = (host or "").strip().lower()
+    if name.startswith("[") and name.endswith("]"):
+        name = name[1:-1]
+    if name == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(name).is_loopback
+    except ValueError:
+        return False
 
-    The proxy adds the address it saw at the END of X-Forwarded-For. Everything before that was written by the
-    visitor, so only the last entry is believed."""
+
+def open_without_sign_in() -> str:
+    """Why this process must not serve, or "" when the bind is allowed.
+
+    Sign-in off is the normal way to run PeakCut on this computer. Listening on any other address
+    without sign-in is refused, unless PEAKCUT_ALLOW_OPEN_BIND=1 was set on purpose."""
+    if config.ACCOUNTS or loopback_bind(config.HOST):
+        return ""
+    if config.env("PEAKCUT_ALLOW_OPEN_BIND") == "1":
+        return ""
+    shown = (config.HOST or "").strip() or "(no address)"
+    return ("PeakCut will not start. Sign-in is off and it would listen on " + shown + ", which other machines "
+            "can reach. Anyone who found it could use the studio and its AI key. "
+            "Turn on sign-in with PEAKCUT_ACCOUNTS=1, or listen only on this computer with PEAKCUT_HOST=127.0.0.1. "
+            "To do this on purpose, set PEAKCUT_ALLOW_OPEN_BIND=1.")
+
+
+def _trust_proxy() -> bool:
+    """The flag is on only when it is exactly 1. The value 0 must not count as on."""
+    return config.env("PEAKCUT_TRUST_PROXY") == "1"
+
+
+def _proxy_list() -> str:
+    """Who may tell PeakCut the visitor's address. Blank means this computer only.
+
+    The Docker image sets a private-network list so Caddy beside the app still counts.
+    A list set in the environment replaces that, it is not added to it."""
+    raw = config.env("PEAKCUT_TRUSTED_PROXIES")
+    if raw is None or not raw.strip():
+        return "127.0.0.1,::1"
+    return raw
+
+
+def _parse_proxies(raw: str):
+    exact, nets = [], []
+    for part in raw.replace(",", " ").split():
+        try:
+            if "/" in part:
+                nets.append(ipaddress.ip_network(part, strict=False))
+            else:
+                exact.append(ipaddress.ip_address(part))
+        except ValueError:
+            continue
+    return exact, nets
+
+
+def _parse_ipv4_gateways(text: str) -> set:
+    """Default-route gateways from a /proc/net/route table. The address is stored little-endian."""
+    found = set()
+    for line in text.splitlines()[1:]:
+        parts = line.split()
+        if len(parts) < 3 or parts[1] != "00000000":
+            continue
+        try:
+            found.add(socket.inet_ntoa(struct.pack("<L", int(parts[2], 16))))
+        except (ValueError, OSError):
+            continue
+    found.discard("0.0.0.0")
+    return found
+
+
+def _parse_ipv6_gateways(text: str) -> set:
+    found = set()
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) < 5 or parts[0] != "00000000000000000000000000000000" or parts[1] != "00":
+            continue
+        gw = parts[4]
+        if not gw or set(gw) <= {"0"}:
+            continue
+        try:
+            found.add(str(ipaddress.IPv6Address(bytes.fromhex(gw))))
+        except ValueError:
+            continue
+    return found
+
+
+_gateway_cache = {"at": 0.0, "ips": frozenset()}
+
+
+def _gateways() -> frozenset:
+    """This machine's default gateways.
+
+    A port published by Docker arrives from the gateway, so that address is not treated as Caddy.
+    Named on its own in PEAKCUT_TRUSTED_PROXIES, it is trusted, because that was a choice."""
+    now = time.time()
+    if _gateway_cache["at"] and now - _gateway_cache["at"] < 60:
+        return _gateway_cache["ips"]
+    found = set()
+    try:
+        found |= _parse_ipv4_gateways(Path("/proc/net/route").read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        pass
+    try:
+        found |= _parse_ipv6_gateways(Path("/proc/net/ipv6_route").read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        pass
+    ips = frozenset(found)
+    _gateway_cache["at"] = now
+    _gateway_cache["ips"] = ips
+    return ips
+
+
+def proxy_trusted(peer: str) -> bool:
+    """True when this connection is allowed to name the visitor in X-Forwarded-For."""
+    if not _trust_proxy():
+        return False
+    try:
+        ip = ipaddress.ip_address(peer)
+    except ValueError:
+        return False
+    exact, nets = _parse_proxies(_proxy_list())
+    if any(ip == item for item in exact):
+        return True
+    if any(ip in net for net in nets) and str(ip) not in _gateways():
+        return True
+    return False
+
+
+def _client_ip(token: str) -> str:
+    """An address from a proxy header, or "" when it is not an address.
+
+    A name, a sentence or a second header stuffed into the value is ignored. An IPv4 address may
+    carry a port; an IPv6 address in brackets may too."""
+    token = (token or "").strip().strip('"')
+    if not token or any(c.isspace() for c in token):
+        return ""
+    if token.startswith("[") and "]" in token:
+        token = token[1:token.index("]")]
+    elif token.count(":") == 1 and "." in token:
+        host, port = token.rsplit(":", 1)
+        if port.isdigit():
+            token = host
+    try:
+        return str(ipaddress.ip_address(token))
+    except ValueError:
+        return ""
+
+
+def _ip(request: Request) -> str:
+    """The visitor's address, used for rate limits.
+
+    The connection's own address is the answer, unless that connection is a proxy we trust
+    (PEAKCUT_TRUST_PROXY=1, and the proxy is in PEAKCUT_TRUSTED_PROXIES or is this computer).
+    A trusted proxy adds the address it saw at the END of X-Forwarded-For. Everything before
+    that was written by the visitor, so only the last entry is believed, and only when it is
+    an address. If that address is the CDN, the CDN's own header names the real visitor
+    (PEAKCUT_CLIENT_IP_HEADER). Nobody can pick an address by sending the header themselves."""
+    peer = request.client.host if request.client else ""
+    if not proxy_trusted(peer):
+        return (_client_ip(peer) or peer)[:64]
     fwd = request.headers.get("x-forwarded-for", "")
-    peer = (fwd.split(",")[-1].strip() if fwd and config.env("PEAKCUT_TRUST_PROXY") else "") or (request.client.host if request.client else "")
-    named = config.env("PEAKCUT_CLIENT_IP_HEADER")
-    if named and request.headers.get(named) and _from_cdn(peer):
-        return request.headers[named].split(",")[0].strip()[:64]
-    return peer
+    seen = _client_ip(fwd.split(",")[-1]) if fwd else ""
+    client = seen or (_client_ip(peer) or peer)
+    named = (config.env("PEAKCUT_CLIENT_IP_HEADER") or "").strip()
+    if named and _from_cdn(client):
+        real = _client_ip(request.headers.get(named, "").split(",")[0])
+        if real:
+            return real[:64]
+    return client[:64]
 
 
 def _from_here(req, must_say=False) -> bool:
@@ -1451,7 +1617,7 @@ def buffer_video(token: str):
 def _on_this_computer(request: Request) -> bool:
     """Is the person sitting at the computer PeakCut runs on? Only then can a folder window be opened for them."""
     host = request.client.host if request.client else ""
-    return host in ("127.0.0.1", "::1", "localhost") and not config.env("PEAKCUT_TRUST_PROXY")
+    return host in ("127.0.0.1", "::1", "localhost") and not _trust_proxy()
 
 
 @app.get("/api/storage")
@@ -1671,19 +1837,30 @@ def admin_delete_user(request: Request, uid: str, body: dict = Body(...)):
     return {"ok": True}
 
 
+def listen_settings() -> dict:
+    """Uvicorn must not copy a forwarded address onto the connection.
+
+    _ip decides the visitor, and only when the connection comes from a proxy we trust.
+    If uvicorn did it first, for every address, that check would see the invented one."""
+    return {"proxy_headers": False}
+
+
 def main():
+    reason = open_without_sign_in()
+    if reason:
+        print("\n  " + reason + "\n", flush=True)
+        raise SystemExit(1)
     print(f"\n  PeakCut is running:  {config.PUBLIC_URL}\n")
-    if not config.ACCOUNTS and (config.HTTPS or config.HOST not in ("127.0.0.1", "localhost", "::1")):
-        print("  Sign-in is off, so anyone who can reach this address can use PeakCut and its AI key.\n"
-              "  On a server other people can reach, set PEAKCUT_ACCOUNTS=1 in .env.\n", flush=True)
+    if config.env("PEAKCUT_ALLOW_OPEN_BIND") == "1" and not config.ACCOUNTS and not loopback_bind(config.HOST):
+        print("  Sign-in is off and PeakCut is listening on " + config.HOST + " because PEAKCUT_ALLOW_OPEN_BIND=1.\n"
+              "  Anyone who can reach this address can use PeakCut and its AI key.\n", flush=True)
+    kw = listen_settings()
     if config.env("PEAKCUT_AUTO_RELOAD") == "1":
         # restart by itself whenever the server code changes (pages in web/ never need a restart)
         uvicorn.run("studio.server:app", host=config.HOST, port=config.PORT, log_level="warning", backlog=4096, reload=True,
-                    reload_dirs=[str(config.ROOT / "studio")], reload_includes=["*.py"],
-                    proxy_headers=bool(config.env("PEAKCUT_TRUST_PROXY")), forwarded_allow_ips="*")
+                    reload_dirs=[str(config.ROOT / "studio")], reload_includes=["*.py"], **kw)
         return
-    uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="warning", backlog=4096,
-                proxy_headers=bool(config.env("PEAKCUT_TRUST_PROXY")), forwarded_allow_ips="*")
+    uvicorn.run(app, host=config.HOST, port=config.PORT, log_level="warning", backlog=4096, **kw)
 
 
 if __name__ == "__main__":

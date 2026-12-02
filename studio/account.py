@@ -29,6 +29,8 @@ def delete_clip(jid: str, cid: str) -> bool:
         return False
     if clip.get("status") in ("queued", "rendering"):
         raise Busy("This clip is still being made. Wait for it to finish first.")
+    from . import buffer
+    buffer.forget_download(job.get("user") or "", jid, cid)
     job["clips"] = [c for c in job["clips"] if c["id"] != cid]
     jobs.save(job)
     d = Path(job["dir"])
