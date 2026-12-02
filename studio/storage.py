@@ -223,7 +223,8 @@ def _open_downloads():
     try:
         with db.engine.connect() as cn:
             rows = cn.execute(sa.select(db.buffer_drafts.c.job_id, db.buffer_drafts.c.clip_id, db.buffer_drafts.c.version)
-                              .where(db.buffer_drafts.c.media_hash.is_not(None))).all()
+                              .where(db.buffer_drafts.c.media_hash.is_not(None),
+                                     db.buffer_drafts.c.media_expires_at > time.time())).all()
     except Exception:  # noqa: BLE001 - cleanup still runs when the draft table cannot be read
         return set()
     return {(r.job_id, r.clip_id, int(r.version or 0)) for r in rows}

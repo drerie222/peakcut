@@ -204,7 +204,8 @@ The suite prints how many checks passed, so this page does not keep a number.
 4. Set up the existing [Buffer integration](README.md#save-a-tiktok-draft-in-buffer) with `BUFFER_API_KEY` and
    `BUFFER_TIKTOK_CHANNEL_ID`. A PeakCut administrator can then select **Save TikTok drafts in Buffer**.
    Finished, scored highlights from automatic watchlist recordings are exported for manual review in Buffer.
-   The link stays available for that rendered version until it is revoked or the clip changes.
+   The link works for that rendered version for 24 hours (`PEAKCUT_BUFFER_LINK_HOURS`), until it is revoked,
+   the clip changes, or the draft is published.
 
 PeakCut checks active entries about every two minutes and spaces new platform requests. Its shared cache and
 rate-limit backoff apply across users. Selection considers priority, the live viewer count, GTA VI category or

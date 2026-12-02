@@ -127,6 +127,55 @@ def _hash(token):
     return hashlib.sha256(token.encode("ascii")).hexdigest()
 
 
+# A draft Buffer has taken to publish no longer needs a public copy of the file.
+_PUBLISHED = {"sent", "sending"}
+
+
+def _link_deadline():
+    return time.time() + config.buffer_link_seconds()
+
+
+def _unexpired(row) -> bool:
+    if not row or not row.media_hash or row.media_expires_at is None:
+        return False
+    try:
+        return time.time() < float(row.media_expires_at)
+    except (TypeError, ValueError):
+        return False
+
+
+def _link_open(row, clip) -> bool:
+    return bool(_unexpired(row) and clip and clip.get("status") == "done" and clip.get("version", 0) == row.version)
+
+
+def forget_download(user_id, job_id, clip_id=None):
+    """Stop every public Buffer link for this video, or for one clip of it."""
+    if not user_id or not job_id:
+        return
+    cond = [_table.c.user_id == user_id, _table.c.job_id == job_id]
+    if clip_id is not None:
+        cond.append(_table.c.clip_id == clip_id)
+    with db.engine.begin() as cn:
+        cn.execute(_table.update().where(*cond).values(media_hash=None, media_expires_at=None))
+
+
+def _should_retire(row, clip) -> bool:
+    """The link has run out, the clip was removed, or a newer render replaced it."""
+    if not row or not row.media_hash:
+        return False
+    if not _unexpired(row) or clip is None or clip.get("version", 0) != row.version:
+        return True
+    return False
+
+
+def _retire(row):
+    forget_download(row.user_id, row.job_id, row.clip_id)
+    with db.engine.connect() as cn:
+        return cn.execute(sa.select(_table).where(
+            _table.c.user_id == row.user_id, _table.c.job_id == row.job_id,
+            _table.c.clip_id == row.clip_id, _table.c.channel_id == row.channel_id)).first()
+
+
 def _clip_file(job, clip):
     name = clip.get("file", "")
     if clip.get("status") != "done" or not re.fullmatch(r"[\w-]+\.mp4", name or ""):
@@ -142,8 +191,7 @@ def _match(job_id, clip_id):
 
 def _draft_status(row, clip):
     return {"state": ("draft" if row.post_id else "unconfirmed") if row else "none",
-            "video_link": bool(row and row.media_hash and row.version == clip.get("version", 0)
-                               and clip.get("status") == "done")}
+            "video_link": _link_open(row, clip)}
 
 
 def _existing_draft(row, clip):
@@ -155,6 +203,8 @@ def _existing_draft(row, clip):
 def status(job_id, clip):
     with db.engine.connect() as cn:
         row = cn.execute(sa.select(_table).where(_match(job_id, clip["id"]))).first()
+    if _should_retire(row, clip):
+        row = _retire(row)
     state = _draft_status(row, clip)
     if row and row.post_id and clip.get("buffer_remote_status"):
         state["publication"] = clip["buffer_remote_status"]
@@ -175,12 +225,13 @@ def refresh_publication(job_id, clip):
     if not isinstance(post, dict) or post.get("id") != post_id or post.get("status") not in (
             "draft", "error", "needs_approval", "scheduled", "sending", "sent"):
         raise Error(502, "Buffer did not confirm the publication status.")
+    if post["status"] in _PUBLISHED:
+        forget_download(ctx.uid(), job_id, clip["id"])
     clip["buffer_remote_status"] = post["status"]
 
 
 def revoke(job_id, clip_id):
-    with db.engine.begin() as cn:
-        cn.execute(_table.update().where(_match(job_id, clip_id)).values(media_hash=None))
+    forget_download(ctx.uid(), job_id, clip_id)
 
 
 def video_file(token):
@@ -194,9 +245,12 @@ def video_file(token):
     with ctx.as_user(row.user_id):
         job = jobs.get(row.job_id)
         clip = next((c for c in job["clips"] if c["id"] == row.clip_id), None) if job else None
-        if clip and clip.get("version", 0) == row.version:
-            return _clip_file(job, clip)
-    return None
+    if _should_retire(row, clip):
+        _retire(row)
+        return None
+    if not _link_open(row, clip) or not job:
+        return None
+    return _clip_file(job, clip)
 
 
 def _caption(clip, title, description):
@@ -270,8 +324,9 @@ def create(job, clip, title=None, description=None):
         raise Error(409, "The clip changed. Open the finished clip and try again.")
     with db.engine.begin() as cn:
         insert = sqlite.insert if cn.dialect.name == "sqlite" else postgresql.insert
-        added = cn.execute(insert(_table).values(user_id=ctx.uid(), job_id=job["id"], clip_id=clip["id"],
-                                                 channel_id=channel_id, version=version, media_hash=_hash(token))
+        added = cn.execute(insert(_table).values(
+            user_id=ctx.uid(), job_id=job["id"], clip_id=clip["id"], channel_id=channel_id, version=version,
+            media_hash=_hash(token), media_expires_at=_link_deadline())
                            .on_conflict_do_nothing()).rowcount
         if not added:
             row = cn.execute(sa.select(_table).where(match)).first()

@@ -106,7 +106,7 @@ Everything is set through environment variables, normally in a `.env` file next 
 | Setting | What it is for |
 |---|---|
 | `PEAKCUT_AI_PROVIDER`, `PEAKCUT_AI_MODELS`, `PEAKCUT_AI_KEY` | The AI that picks clips and writes titles (or set it in the dashboard) |
-| `PEAKCUT_ACCOUNTS` | `1` makes everyone sign in. Use it on any server other people can reach |
+| `PEAKCUT_ACCOUNTS` | `1` makes everyone sign in. Required when PeakCut listens beyond this computer; otherwise it refuses to start |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional: Sign in with Google, and connecting YouTube |
 | `PEAKCUT_SMTP_*`, `PEAKCUT_MAIL_FROM` | Optional: confirmation and password emails |
 | `PEAKCUT_DATA` | Where videos, clips and the database are kept (default `./data`) |
@@ -130,10 +130,11 @@ Everything is set through environment variables, normally in a `.env` file next 
    then select **Save TikTok draft**. TikTok video captions combine both fields. Find the result under **Drafts**
    for the TikTok channel in Buffer, where you can review and publish it by hand.
 
-Buffer needs a direct video link that stays reachable during review. PeakCut sends an unguessable link for one
-rendered version. Keep it available while Buffer needs the video. **Revoke Buffer video link** turns off access
-through that link. Deleting or remaking the clip also makes the old link unusable. Revoking a link keeps the
-draft in Buffer. [Buffer media requirements](https://developers.buffer.com/guides/hosting-media.html)
+Buffer needs a direct video link while it fetches the clip. PeakCut sends an unguessable link for one
+rendered version. It works for 24 hours (`PEAKCUT_BUFFER_LINK_HOURS`, from 1 hour up to 7 days) and then
+stops. **Revoke Buffer video link** turns it off sooner. Deleting or remaking the clip does too, and so does
+publishing the draft. Revoking a link keeps the draft in Buffer.
+[Buffer media requirements](https://developers.buffer.com/guides/hosting-media.html)
 
 PeakCut saves one draft per clip and channel. It waits and retries short rate limits, and shows when to come
 back for longer waits. If Buffer may have received the request, check that channel's drafts before taking

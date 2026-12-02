@@ -110,6 +110,7 @@ buffer_drafts = sa.Table(
     sa.Column("channel_id", sa.Text, primary_key=True),
     sa.Column("version", sa.Integer, nullable=False),
     sa.Column("media_hash", sa.String(64), unique=True),
+    sa.Column("media_expires_at", sa.Float),                                  # when the public video link stops working
     sa.Column("post_id", sa.Text),                                           # empty while the outcome is unknown
 )
 
@@ -146,8 +147,28 @@ admin_log = sa.Table(                                                         # 
 )
 
 
+def ensure_buffer_link_expiry(bind=None, now=None):
+    """Add the link expiry to a database created before it existed.
+
+    A fresh database already has the column. An older one gains it here, and any link that was
+    already issued gets one lifetime from this start, not an endless one and not an instant cut."""
+    bind = engine if bind is None else bind
+    insp = sa.inspect(bind)
+    if not insp.has_table("buffer_drafts"):
+        return
+    if any(col["name"] == "media_expires_at" for col in insp.get_columns("buffer_drafts")):
+        return
+    until = (time.time() if now is None else now) + config.buffer_link_seconds()
+    with bind.begin() as cn:
+        cn.execute(sa.text("ALTER TABLE buffer_drafts ADD COLUMN media_expires_at FLOAT"))
+        cn.execute(sa.text(
+            "UPDATE buffer_drafts SET media_expires_at = :until "
+            "WHERE media_hash IS NOT NULL AND media_expires_at IS NULL"), {"until": until})
+
+
 def init():
     meta.create_all(engine)
+    ensure_buffer_link_expiry()
 
 
 def now() -> float:

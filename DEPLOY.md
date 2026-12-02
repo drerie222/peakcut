@@ -80,6 +80,13 @@ Leave `COMPOSE_PROFILES=own-https` out of `.env`. PeakCut then listens only on `
 server that is already there forwards the domain to it: see `deploy/nginx-peakcut.conf`, or
 `deploy/docker-compose.traefik.yml` for Traefik.
 
+PeakCut reads `X-Forwarded-For` only from a proxy it trusts. On this computer that is `127.0.0.1`.
+The Docker image also trusts private networks, except the container's own gateway, so Caddy (or Traefik)
+on the same Docker network still passes each visitor's address, and a port published to the internet does
+not. A proxy on the host that reaches the container through Docker's published port looks like that
+gateway. Name the gateway in `PEAKCUT_TRUSTED_PROXIES` when you want per-visitor limits there. Do that
+only because the published port is bound to `127.0.0.1`.
+
 ## Cloudflare CDN in front
 
 With the record proxied (orange cloud):
