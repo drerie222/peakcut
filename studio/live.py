@@ -481,7 +481,10 @@ class Session:
         history = self.job.setdefault("recording_faults", [])
         history.append(diagnostic)
         del history[:-8]
-        jobs.save(self.job)
+        try:
+            jobs.save(self.job)
+        except OSError:
+            pass  # the session can still wind down when the disk has stopped accepting writes
 
     def _ingest_loop(self):
         consecutive = offline = 0
