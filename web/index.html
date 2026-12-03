@@ -2304,7 +2304,7 @@ function drawWatchlist() {
       const lastError = c.auto_watch && s.error || clips.find(k => k.error || k.watch_export?.error)?.error
         || clips.find(k => k.watch_export?.error)?.watch_export.error || js.find(j => j.error)?.error;
       const active = c.live_job ? "Recording" : ({live:"Live",offline:"Offline",unknown:"Check delayed"})[s.state] || "Awaiting check";
-      const done = clips.filter(k => k.status === "done").length;
+      const done = clips.filter(k => k.status === "done" && !k.outputs_expired && k.score > 0).length;
       const processing = clips.filter(k => ["queued","rendering"].includes(k.status)).length;
       const drafts = clips.filter(k => k.watch_export?.state === "draft" && k.buffer_remote_status !== "sent").length;
       const sent = clips.filter(k => k.buffer_remote_status === "sent").length;
@@ -2326,8 +2326,9 @@ function drawWatchlist() {
         ${decision ? `<span>${esc(decision.reason)}</span>${decision.factors ? `<details><summary>Selection · ${decision.points} points</summary>
           ${decision.factors.map(([label, points]) => `<div class="sub">${esc(label)} · ${points > 0 ? "+" : ""}${points}</div>`).join("")}
           </details>` : ""}` : ""}</td>
-        <td data-l="Highlights and clips"><span>${clips.filter(k => k.score > 0).length} highlights · ${done} ready · ${processing} processing</span>
-        ${drafts || exports || sent || held ? `<span class="sub">${drafts} Buffer drafts · ${exports} waiting · ${held} held · ${sent} sent</span>` : ""}
+        <td data-l="Highlights and clips"><span>${done} finished highlight${done === 1 ? "" : "s"} · ${processing} processing</span>
+        <span class="sub">${drafts || exports || sent || held
+          ? `${drafts} Buffer drafts · ${exports} waiting · ${held} held · ${sent} sent` : "Buffer · No drafts"}</span>
         ${clips.some(k => k.outputs_expired) ? `<span class="sub">${clips.filter(k => k.outputs_expired).length} removed to free disk space</span>` : ""}
         ${record ? `<span class="sub">${phases.visual_checks || 0} visual checks · ${phases.transcribe_seconds || 0} s speech · ${phases.visual_seconds || 0} s review · ${phases.render_seconds || 0} s render · ${phases.export_seconds || 0} s export</span>
           ${(phases.quiet_reviews || phases.quiet_skipped_static || phases.quiet_skipped_budget) ? `<span class="sub">${phases.quiet_reviews || 0} quiet reviews · ${phases.quiet_skipped_static || 0} still pictures skipped · ${phases.quiet_skipped_budget || 0} skipped at the quiet-review limit</span>` : ""}

@@ -59,6 +59,7 @@ async function serve(page) {
         continue;
       }
       assert.match(await stream.innerText(), /Disabled/);
+      assert.match(await highlights.innerText(), /1 finished highlight/);
       assert.match(await highlights.innerText(), /1 Buffer draft/);
       assert.match(await highlights.innerText(), /could not|konnte/i);
       assert.ok(size.width >= (width <= 640 ? width * 0.72 : 145), `stream width ${size.width} at ${width}`);
