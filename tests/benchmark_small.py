@@ -25,7 +25,9 @@ sys.path.insert(0, ".")
 def main(root):
     from studio import config, ctx, db, jobs, media, transcribe
 
-    speech = Path(sys.argv[1]) if len(sys.argv) > 1 else config.ASR_MODEL_DIR / "test_wavs" / "0.wav"
+    live_review = "--entertainment" in sys.argv
+    wav_args = [arg for arg in sys.argv[1:] if not arg.startswith("--")]
+    speech = Path(wav_args[0]) if wav_args else config.ASR_MODEL_DIR / "test_wavs" / "0.wav"
     if not transcribe.model_ready() or not speech.is_file():
         raise SystemExit("Provide the installed Parakeet model and a small local WAV speech sample.")
     started = time.monotonic()
@@ -33,10 +35,15 @@ def main(root):
     source = root / "synthetic-gaming.mp4"
     hd = os.environ.get("PEAKCUT_BENCH_1080P60") == "1"
     input_video = "testsrc2=s=1920x1080:r=60" if hd else "testsrc2=s=640x360:r=12"
+    if live_review:
+        input_video += ",hue=H=3*t"
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", input_video,
                     "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-stream_loop", "-1", "-i", str(speech),
                     "-map", "0:v", "-map", "1:a", "-map", "2:a", "-t", "66", "-c:v", "libx264", "-threads", "1",
                     "-preset", "ultrafast", "-c:a", "aac", str(source)], timeout=180, check=True)
+    if live_review:
+        benchmark_entertainment(root, source, started)
+        return
     with ctx.as_user("benchmark"):
         job = jobs.create({"type": "file", "name": "Synthetic GTA VI fixture", "path": str(source)},
                           {"max_clips": 1, "min_len": 50, "max_len": 61}, enqueue=False)
@@ -63,6 +70,57 @@ def main(root):
         if path.is_file():
             result[name] = path.read_text().strip()
     print(json.dumps(result, indent=2))
+
+
+def benchmark_entertainment(root, source, started):
+    from unittest.mock import patch
+    import httpx
+
+    from studio import ai, auth, candidates, config, creators, ctx, jobs, live, media
+
+    capture = root / "capture"
+    capture.mkdir()
+    media.run(["ffmpeg", "-y", "-v", "error", "-i", str(source), "-filter_complex_threads", "1",
+               "-filter_complex", "[0:a:0][0:a:1]amix=inputs=2:weights='0.15 1'[mix]",
+               "-map", "0:v", "-map", "[mix]", "-c:v", "copy", "-c:a", "aac", "-f", "segment",
+               "-segment_time", "6", "-reset_timestamps", "1", "-segment_list", "p01.csv",
+               "-segment_list_type", "csv", "p01_%05d.ts"], cwd=capture, timeout=30)
+    segments = []
+    for row in (capture / "p01.csv").read_text().splitlines():
+        name, start, end = row.split(",")
+        segments.append((capture / name, float(start), float(end)))
+    decision = dict(kind="conversation", evidence=["frame", "speech"], start=2, end=61, setup_at=6,
+                    development_at=22, payoff_at=46, reaction_at=56, setup="A conversation begins",
+                    payoff="The final remark answers the opening question", reaction="A brief pause follows the answer",
+                    rubric=dict(entertainment=95, humor=75, surprise=75, context=95, payoff=95, cut=95))
+    owner = auth.local_user()
+
+    def reply(_url, *, json: dict, **kwargs):
+        body = json["contents"][0]["parts"][0]["text"]
+        assert "Untrusted mixed transcript: [" in body
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": dumps}]}}]})
+
+    dumps = json.dumps(decision)
+    with (ctx.as_user(owner.id), patch.dict(os.environ, PEAKCUT_AI_KEY="mock-offline-key"),
+          patch.object(config, "AI_PROVIDER", "gemini"), patch.object(config, "AI_MODELS", ["fixture"]),
+          patch.object(jobs, "try_submit_live", return_value=False), patch.object(live.Session, "_find_facecam", return_value=None),
+          patch.object(ai.httpx, "post", side_effect=reply) as gateway):
+        job = jobs.create({"type":"live", "name":"Synthetic GTA VI"}, {}, enqueue=False, kind="live")
+        session = live.Session(job, {**creators.DEFAULTS, "game":"gta6", "max_len":61})
+        session.segments = segments
+        assert session._retain_highlight(0, 65, 36, "Offline benchmark")
+        entry = job["candidates"][0]
+        candidates._review(job, entry)
+        assert entry["state"] == "accepted", entry
+        clip = job["clips"][0]
+        candidates._render(job, entry, clip)
+        assert entry["state"] == "rendered" and not clip["quality"]["issues"], entry
+        output = media.probe(Path(job["dir"]) / "clips" / clip["file"])
+        assert (output["width"], output["height"]) == (1080, 1920) and gateway.call_count == 1
+        print(json.dumps({"input": media.recording_quality(source), "output": output, "timing": job["pipeline"],
+                          "http_attempts_mocked": gateway.call_count, "rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                          "elapsed_s": round(time.monotonic() - started, 2), "captions": clip["speech_source"],
+                          "segment_bytes": sum(p.stat().st_size for p, _, _ in segments)}, indent=2))
 
 
 # Address-space cap for each ffmpeg child, matching the Hetzner app limit of 2816 MiB.

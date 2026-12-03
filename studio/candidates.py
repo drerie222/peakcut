@@ -7,7 +7,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import ai_limits, brain, config, ctx, facecam, jobs, load, usage
+from . import ai_limits, brain, config, ctx, entertainment, facecam, jobs, load, usage
 
 _lock = threading.RLock()
 _budget_lock = threading.Lock()
@@ -90,11 +90,12 @@ def _finish(job, entry, state, reason):
         shutil.rmtree(_folder(job, entry), ignore_errors=True)
 
 
-def enqueue(job, settings, segments, start, end, peak, signal, *, quiet=False):
+def enqueue(job, settings, segments, start, end, peak, signal, *, quiet=False, context=None):
     """Keep hard links before the recorder advances its rolling buffer."""
     with _lock:
         history = job.setdefault("candidates", [])
-        if brain._overlaps(start, end, job["clips"] + [c for c in history if c["state"] in _PENDING | {"rendered"}]):
+        if brain._overlaps(start, end, job["clips"] + [c for c in history
+                           if c["state"] in _PENDING | {"rendered"} or c.get("reviewed")]):
             return False
         pending = sum(c["state"] in _PENDING for j in jobs.all_jobs() for c in j.get("candidates", []))
         quiet_pending = sum(1 for c in history if c.get("quiet") and c["state"] in _PENDING)
@@ -118,6 +119,8 @@ def enqueue(job, settings, segments, start, end, peak, signal, *, quiet=False):
                      layout=settings["layout"], style=settings["style"], segments=[])
         if quiet:
             entry.update(quiet=True, analysis="not_called", min_len=settings["min_len"], max_len=settings["max_len"])
+        if context is not None:
+            entry.update(review_context=context, analysis="not_called", min_len=settings["min_len"], max_len=settings["max_len"])
         folder = _folder(job, entry)
         try:
             folder.mkdir(parents=True)
@@ -153,7 +156,11 @@ def _render(job, entry, clip):
         with _lock:
             _running.discard(entry["id"])
             done = clip.get("status") == "done"
-            _finish(job, entry, "rendered" if done else "failed", "" if done else "Rendering failed. Retry this highlight.")
+            if clip.get("status") == "held":
+                _finish(job, entry, "held", clip["error"])
+            else:
+                _finish(job, entry, "rendered" if done else "failed",
+                        entry.get("reason", "") if done else "Rendering failed. Retry this highlight.")
 
 
 def _dispatch(job, entry, clip):
@@ -260,7 +267,94 @@ def _review_quiet(job, entry):
         _dispatch(job, entry, clip)
 
 
+def _review_engine(job, entry):
+    start, end, peak = (entry[key] for key in ("start", "end", "peak"))
+    quiet = entry.get("quiet")
+    if quiet and not quiet_room(job):
+        _quiet_drop(job, entry, "skipped_budget", "AI not called: the hourly quiet-review budget is used up.")
+        return
+    times = (sample_times(start, end) if quiet else
+             [start + .5, max(start + .5, peak - 9), peak, min(peak + 4, end - .5), end - .5])
+    wall = time.monotonic()
+    try:
+        jpeg, frames, speech, digest, motion = entertainment.prepare(_folder(job, entry), _segments(job, entry),
+                                                                     start, end, peak, times)
+    except Exception:
+        jpeg = b""
+    finally:
+        jobs.add_timing(job, "highlight_prepare", time.monotonic() - wall)
+    if not jpeg:
+        with _lock:
+            entry["analysis"] = "image_failed"
+            _finish(job, entry, "failed", "AI not called: the saved frames could not be read.")
+        return
+    if quiet and motion < QUIET_MOTION and not speech:
+        _quiet_drop(job, entry, "skipped_static", "AI not called: the picture barely changed and speech was unavailable.")
+        return
+    if any(other is not entry and other.get("reviewed") and other.get("digest") == digest
+           for record in _quiet_jobs(job) for other in record.get("candidates", [])):
+        _quiet_drop(job, entry, "duplicate", "AI not called: this footage and speech were already reviewed.")
+        return
+    if quiet and not charge_quiet(job):
+        _quiet_drop(job, entry, "skipped_budget", "AI not called: the hourly quiet-review budget is used up.")
+        return
+    wall = time.monotonic()
+    try:
+        usage.set_context(job.get("creator"), job["title"] or "Live stream")
+        clip, review = entertainment.judge(jpeg, frames, speech, entry["review_context"], start, end, job["title"],
+                                           job.get("game"), min_len=entry["min_len"], max_len=entry["max_len"])
+    except ai_limits.Deferred as exc:
+        if quiet:
+            _quiet_defer(job, entry, exc)
+        else:
+            with _lock:
+                entry.update(due=max(time.time() + 5, exc.retry_at), reason=exc.reason, analysis="api_failed")
+                jobs.save(job)
+        return
+    except Exception:
+        if quiet:
+            _quiet_fail(job, entry)
+        else:
+            with _lock:
+                entry["attempts"] += 1
+                entry.update(state="failed" if entry["attempts"] >= 3 else "waiting",
+                             due=time.time() + 60 * entry["attempts"],
+                             reason="The entertainment reviewer did not answer.", analysis="api_failed")
+                jobs.save(job)
+        return
+    finally:
+        jobs.add_timing(job, "highlight_ai", time.monotonic() - wall)
+
+    with _lock:
+        stats = job.setdefault("pipeline", {})
+        stats["visual_checks"] = stats.get("visual_checks", 0) + 1
+        stats["visual_seconds"] = round(stats.get("visual_seconds", 0) + time.monotonic() - wall, 2)
+        entry.update(reviewed=True, digest=digest, review=review)
+        if not clip or clip["score"] < entry["min_score"]:
+            reason = review["reason"] if not clip else f"Score {clip['score']} is below the creator's minimum of {entry['min_score']}."
+            _quiet_drop(job, entry, "no_highlight", reason)
+            return
+        a, b = clip["start"], clip["end"]
+        recent = [c for c in job["clips"] if c.get("score", 0) > 0 and c.get("made_at", 0) >= time.time() - 3600
+                  and c.get("status") not in {"held", "error"}]
+        if (len(recent) >= entry["per_hour"] or brain._overlaps(a, b, job["clips"])
+                or any(abs(a - c["start"]) < entry["min_gap"] for c in job["clips"])):
+            _quiet_drop(job, entry, "duplicate", "A recent clip overlaps this moment or the clip limit was reached.")
+            return
+        clip.update(id="moment-" + entry["id"], candidate=entry["id"], status="queued", version=0,
+                    evidence="visual", gameplay_source=True, quality_min_score=entry["min_score"],
+                    style=entry["style"], layout=entry["layout"], captions=job["options"].get("captions", True),
+                    made_at=time.time())
+        job["clips"].append(clip)
+        entry["analysis"] = "verified"
+        _finish(job, entry, "accepted", review["reason"])
+        _dispatch(job, entry, clip)
+
+
 def _review(job, entry):
+    if "review_context" in entry:
+        _review_engine(job, entry)
+        return
     if entry.get("quiet"):
         _review_quiet(job, entry)
         return
@@ -326,6 +420,8 @@ def run_round():
                         clip = next((c for c in job["clips"] if c.get("candidate") == entry["id"]), None)
                         if clip and clip.get("status") == "done":
                             _finish(job, entry, "rendered", "")
+                        elif clip and clip.get("status") == "held":
+                            _finish(job, entry, "held", clip["error"])
                         elif clip and jobs.get(job["id"]):
                             _dispatch(job, entry, clip)
                     elif entry["state"] == "waiting" and entry["due"] <= now:

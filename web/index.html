@@ -1731,6 +1731,7 @@ function clipHtml(j, c) {
   const m = `/media/${j.id}/`, a = `data-j="${j.id}" data-c="${esc(c.id)}"`;
   const body = c.outputs_expired ? `<span class="making" style="animation:none">Removed to free disk space.</span>`
     : c.status === "done" ? `<img src="${m}${esc(c.cover)}?v=${c.version}" alt="" loading="lazy"><span class="veil"><span>${ic("play")}</span></span>`
+    : c.status === "held" ? '<span class="making" style="animation:none">Held by quality checks. Open to review.</span>'
     : c.status === "error" ? `<span class="making" style="animation:none;color:var(--bad);background:var(--bad-soft)">Could not make this clip. Open it to try again.</span>`
     : `<span class="making">${c.status === "rendering" ? "Making this clip…" : "Waiting its turn…"}</span>`;
   const key = `c:${j.id}:${c.id}`, busyClip = c.status === "queued" || c.status === "rendering";
@@ -2220,12 +2221,28 @@ async function loadBufferDraft() {
     if (D.jid && bufferPath() === path) toast(err.message, "bad");
   }
 }
+const clipRatingReasons = {
+  boring:"Boring", wrong_moment:"Wrong moment", bad_cut:"Poor cut", no_context:"Missing context",
+  wrong_captions:"Incorrect captions", bad_picture:"Poor picture quality"
+};
+function drawClipRating(c) {
+  const saved = c.ratings?.[c.version];
+  put($("#clip-rating"), c.status !== "done" || c.outputs_expired ? "" : `
+    <h3>Clip rating${saved ? " · " + (saved.rating === "good" ? "Good clip" : "Bad clip") : ""}</h3>
+    <div><button class="btn" data-act="rate-clip" data-value="good">Good clip</button></div>
+    <details><summary>Bad clip</summary><p class="sub">Reasons are optional.</p>
+      <div class="row">${Object.entries(clipRatingReasons).map(([id, label]) => `<label class="ck">
+        <input type="checkbox" value="${id}" data-rating-reason ${saved?.reasons.includes(id) ? "checked" : ""}>${esc(label)}</label>`).join("")}</div>
+      <button class="btn" data-act="rate-clip" data-value="bad">Save bad rating</button>
+    </details>`);
+}
+
 function drawClipDlg(full) {
   const j = jobOf(D.jid), c = j?.clips.find(x => x.id === D.cid), dlg = $("#clipdlg");
   if (!c) { if (dlg.open) dlg.close(); return; }
   const m = `/media/${j.id}/`, sig = c.status + c.version;
   const stage = c.outputs_expired ? `<div class="err" style="padding:20px;text-align:center">This clip was removed to free disk space.</div>`
-    : c.status === "done" ? `<video src="${m}${esc(c.file)}?v=${c.version}" poster="${m}${esc(c.cover)}?v=${c.version}" controls autoplay playsinline></video>`
+    : ["done","held"].includes(c.status) ? `<video src="${m}${esc(c.file)}?v=${c.version}" poster="${m}${esc(c.cover)}?v=${c.version}" controls ${c.status === "done" ? "autoplay" : ""} playsinline></video>`
     : c.status === "error" ? `<div class="err" style="padding:20px;text-align:center">${esc(c.error || "Could not make this clip.")}</div>`
     : `<span class="making">${c.status === "rendering" ? "Making this clip…" : "Waiting its turn…"}</span>`;
   if (full) {
@@ -2247,6 +2264,7 @@ function drawClipDlg(full) {
           : c.raw_expired ? '<p class="help">The raw recording has expired. The finished clip is still available.</p>'
           : `<button class="btn" data-act="remake">${ic("scissors")}Save and re-make clip</button>`}
         <div id="clip-quality"></div>
+        <div id="clip-rating"></div>
         <h3>${S.status.draft_only ? "Review and export" : "Post it"}</h3>
         <div id="dposts" class="row" style="gap:4px"></div>
         ${S.status.draft_only ? "" : S.accounts.length ? `<div class="row">${S.accounts.map(a => `<label class="ck"><input type="checkbox" data-pacc value="${esc(a.id)}">${esc(a.label)} · ${esc(a.name)}</label>`).join("")}</div>
@@ -2259,7 +2277,9 @@ function drawClipDlg(full) {
       </div></div>`;
   } else if (D.sig !== sig) $("#stage").innerHTML = stage;
   D.sig = sig;
-  put($("#clip-quality"), c.status !== "done" ? "" : [
+  put($("#clip-quality"), !["done","held"].includes(c.status) ? "" : [
+    c.entertainment ? `<p class="sub">Entertainment ${c.entertainment.score}/100 · ${esc(c.entertainment.band)} ·
+      ${Object.entries(c.entertainment.rubric).map(([key, score]) => `${esc(key)} ${score}`).join(" · ")}</p>` : "",
     c.quality?.issues?.length ? `<p class="err">Draft held. ${esc(c.quality.issues.join(" "))}</p>` : "",
     c.speech_source === "attributed" ? '<p class="help">Captions are the words that matched this channel voice. The clip still plays the live mix. They are not used as the hook.</p>' : "",
     c.speech_source === "audible" ? '<p class="help">These captions are only what was audible. They are not a quote from the streamer, and they are not used as the hook or the title.</p>' : "",
@@ -2268,6 +2288,7 @@ function drawClipDlg(full) {
   ].join(""));
   put($("#dposts"), postPills(c));
   drawBufferDraft(c);
+  drawClipRating(c);
 }
 $("#clipdlg").addEventListener("close", () => { $("#clipdlg").innerHTML = ""; D.jid = null; });
 $("#clipdlg").addEventListener("click", e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
@@ -2331,6 +2352,7 @@ function drawWatchlist() {
         ${recent.length ? `<details><summary>${moments.filter(m => m.state === "waiting").length} waiting · ${moments.filter(m => ["accepted","rendered"].includes(m.state)).length} accepted · ${moments.filter(m => m.state === "rejected").length} rejected</summary>
           ${recent.map(m => `<div class="sub">${fmt(m.start)}–${fmt(m.end)} · ${esc(m.state)} · ${esc(m.signal)}
           ${m.analysis === "skipped_static" ? " · still picture" : m.analysis === "skipped_budget" ? " · budget" : m.analysis === "no_highlight" ? " · no highlight" : m.analysis === "skipped_busy" ? " · AI busy" : ""}
+          ${m.review ? ` · ${m.review.score}/100 · ${esc(m.review.band)}` : ""}
           ${m.reason ? `<span>${esc(m.reason)}</span>` : ""}${m.state === "failed" ? ` <button class="btn sm" data-act="candidate-retry" data-j="${esc(m.job)}" data-c="${esc(m.id)}">Retry</button>` : ""}</div>`).join("")}
           </details>` : ""}
         ${lastError ? `<span class="err">${esc(lastError)}</span>` : ""}</td>
@@ -2675,6 +2697,22 @@ document.addEventListener("click", async e => {
           drawWatchlist();
           toast("Watchlist settings saved", "ok");
         }
+        await tick();
+      } finally { b.disabled = false; }
+      return;
+    }
+    if (a === "rate-clip") {
+      const clip = jobOf(D.jid)?.clips.find(c => c.id === D.cid);
+      if (!clip) return;
+      const rating = d.value;
+      const reasons = rating === "bad" ? $$("#clip-rating [data-rating-reason]:checked").map(i => i.value) : [];
+      b.disabled = true;
+      try {
+        const saved = await send(`/api/jobs/${encodeURIComponent(D.jid)}/clips/${encodeURIComponent(D.cid)}/rating`,
+          {version:clip.version, rating, reasons}, "PUT");
+        (clip.ratings ||= {})[clip.version] = saved;
+        if (D.cid === clip.id) drawClipRating(clip);
+        toast("Rating saved", "ok");
         await tick();
       } finally { b.disabled = false; }
       return;

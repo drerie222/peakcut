@@ -22,7 +22,7 @@ const job = { id:"synthetic-job", kind:"video", status:"done", title:"Synthetic 
   const browser = await chromium.launch({ executablePath:process.env.CHROMIUM_PATH || undefined, args:["--no-sandbox"] });
   try {
     const page = await browser.newPage({ ...devices["iPhone 13"] });
-    let update;
+    let update, rating;
     let version = 1;
     await page.route("**/*", async route => {
       const req = route.request(), url = new URL(req.url());
@@ -44,10 +44,23 @@ const job = { id:"synthetic-job", kind:"video", status:"done", title:"Synthetic 
         version += 1;
         return route.fulfill({json:job});
       }
+      if (url.pathname === "/api/jobs/synthetic-job/clips/clip01/rating" && req.method() === "PUT") {
+        rating = req.postDataJSON();
+        const saved = {rating:rating.rating, reasons:rating.reasons};
+        clip.ratings = {[rating.version]:saved};
+        version += 1;
+        return route.fulfill({json:saved});
+      }
       return route.fulfill({json:{}});
     });
     await page.goto(site + "/app/videos");
     await page.getByRole("button", {name:"Open clip: The last corner"}).click();
+    await page.getByText("Bad clip", {exact:true}).click();
+    await page.getByLabel("Missing context").check();
+    const rated = page.waitForResponse(r => r.url().endsWith("/clips/clip01/rating"));
+    await page.getByRole("button", {name:"Save bad rating"}).click();
+    await rated;
+    assert.deepEqual(rating, {version:1, rating:"bad", reasons:["no_context"]});
     await page.getByText("The clip keeps the original live audio.").waitFor();
     await page.getByText("those voices cannot be told apart").waitFor();
     const picker = page.getByRole("combobox", {name:"Layout"});
@@ -58,7 +71,7 @@ const job = { id:"synthetic-job", kind:"video", status:"done", title:"Synthetic 
     await page.getByRole("button", {name:"Save and re-make clip"}).click();
     await saved;
     assert.equal(update.layout, "full_gameplay");
-    console.log("The mobile clip editor keeps old layouts and sends the Full Gameplay / TikTok selection to the remake API.");
+    console.log("The mobile clip editor saves versioned feedback and keeps both new and legacy remake layouts.");
 
     const liveText = await page.evaluate(() => {
       const card = {

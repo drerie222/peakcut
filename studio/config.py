@@ -320,6 +320,11 @@ LIVE_CANDIDATE_HOURS = max(1, float(env("PEAKCUT_LIVE_CANDIDATE_HOURS", "30")))
 # The interval is the shortest gap between those calls. Local still-picture checks do not count.
 QUIET_REVIEW_INTERVAL = max(60, int(env("PEAKCUT_QUIET_REVIEW_INTERVAL", "600")))
 QUIET_REVIEWS_PER_HOUR = max(0, int(env("PEAKCUT_QUIET_REVIEWS_PER_HOUR", "6")))
+ENTERTAINMENT_UNCERTAIN = min(98, max(1, int(env("PEAKCUT_ENTERTAINMENT_UNCERTAIN", "40"))))
+ENTERTAINMENT_GOOD = min(99, max(ENTERTAINMENT_UNCERTAIN + 1, int(env("PEAKCUT_ENTERTAINMENT_GOOD", "70"))))
+ENTERTAINMENT_STRONG = min(100, max(ENTERTAINMENT_GOOD + 1, int(env("PEAKCUT_ENTERTAINMENT_STRONG", "85"))))
+ENTERTAINMENT_STRUCTURE = min(100, max(1, int(env("PEAKCUT_ENTERTAINMENT_STRUCTURE", "55"))))
+ENTERTAINMENT_SPEECH_SECONDS = min(60, max(0, int(env("PEAKCUT_ENTERTAINMENT_SPEECH_SECONDS", "48"))))
 # On a gaming or watchlist stream, listen for "clip that" and the creator's trigger phrases with the
 # speech model already on this machine. The words are thrown away afterwards, so game audio never becomes
 # subtitles or a quote. 0 turns that listening off and drops the audio the way it did before.

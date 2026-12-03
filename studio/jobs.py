@@ -157,7 +157,7 @@ def public(job) -> dict:
     out["source"] = {k: v for k, v in job["source"].items() if k != "path"}
     out["clips"] = [{k: v for k, v in c.items() if k not in ("src", "fixed_words", "fixed_for")} for c in job["clips"]]
     if job.get("candidates"):
-        out["candidates"] = [{k: entry[k] for k in ("id", "start", "end", "signal", "state", "reason", "due", "analysis")
+        out["candidates"] = [{k: entry[k] for k in ("id", "start", "end", "signal", "state", "reason", "due", "analysis", "review")
                               if k in entry} for entry in job["candidates"]]
     ai = job.get("ai") or {}
     out["ai"] = {"tokens": ai.get("tokens", 0), "note": ai.get("note", ""), "used": bool(ai.get("model"))}   # never the model, never raw errors
@@ -380,6 +380,29 @@ def add_timing(job, stage, seconds):
         stats[stage + "_seconds"] = round(stats.get(stage + "_seconds", 0) + seconds, 2)
         stats[stage + "_runs"] = stats.get(stage + "_runs", 0) + 1
 
+
+RATING_REASONS = ("boring", "wrong_moment", "bad_cut", "no_context", "wrong_captions", "bad_picture")
+
+
+def rate_clip(job, cid, version, rating, reasons):
+    if type(version) is not int or rating not in ("good", "bad") or not isinstance(reasons, list):
+        raise ValueError("Choose a clip rating and optional reasons.")
+    if len(reasons) > len(RATING_REASONS) or any(reason not in RATING_REASONS for reason in reasons):
+        raise ValueError("Choose from the listed reasons.")
+    if rating == "good" and reasons:
+        raise ValueError("Reasons apply to a bad clip.")
+    with _lock:
+        clip = next((c for c in job["clips"] if c["id"] == cid), None)
+        if not clip:
+            raise LookupError("No such clip.")
+        if clip.get("status") != "done" or clip.get("version") != version or clip.get("outputs_expired"):
+            raise RuntimeError("The clip has changed or is no longer available.")
+        ratings = clip.setdefault("ratings", {})
+        ratings[str(version)] = {"rating": rating, "reasons": [code for code in RATING_REASONS if code in reasons],
+                                 "at": round(time.time())}
+        save(job)
+        return ratings[str(version)]
+
 def _next_live_task(live_q):
     """A clip from a recording goes first, then the other live work. One runs at a time."""
     with _recording_render_lock:
@@ -514,6 +537,11 @@ def render_one(job, clip, words, *, verified_mic=False):
         if clip.get("speech_source") == "audible":
             local["style"] = "clean"
         near = _caption_words(job, clip, words, off) if clip.get("captions", True) else []
+        caption_issue = None
+        if clip.get("entertainment") and near:
+            caption_issue = quality.caption_timing_issue(near, local["start"], local["end"])
+            if caption_issue:
+                near = []
         started = time.monotonic()
         try:
             out = render.render_clip(src, d / "clips", clip["id"], local, near, width, height, **render_options)
@@ -523,13 +551,19 @@ def render_one(job, clip, words, *, verified_mic=False):
         if gameplay:
             clip["quality"] = quality.review(d / "clips" / out["file"], {**clip, **out}, version, gameplay=True,
                                              source_issue=source_issue or quality.gameplay_issue(src, clip, off))
+            if caption_issue:
+                clip["quality"]["issues"].append(caption_issue)
         clip.update(out, status="done", version=version, error=None)
         if clip.get("layout") != render.FULL_GAMEPLAY:
             clip.pop("gameplay_region", None)
             clip.pop("gameplay_mask", None)
         post = {k: clip[k] for k in ("title", "description", "hashtags", "hook", "start", "end", "score")}
         (d / "clips" / f"{clip['id']}.json").write_text(json.dumps(post, indent=1), encoding="utf-8")
-        if clip["version"] == 1:
+        if clip.get("entertainment") and clip["quality"]["issues"]:
+            clip.update(status="held", error=" ".join(clip["quality"]["issues"]))
+        elif clip["version"] == 1 or (clip.get("entertainment") and not clip.get("ready_once")):
+            if clip.get("entertainment"):
+                clip["ready_once"] = True
             clip.setdefault("made_at", time.time())
             creators.log(job["creator"], f"Clip ready (score {clip['score']}): {clip['title'] or clip['hook']}")
             save(job)

@@ -42,6 +42,14 @@ def reply(decision):
 def decision_from(text, *, reject=None):
     if reject:
         return {"reject": reject}
+    if "rubric" in text:
+        marks = [float(x) for x in re.search(r"seconds from the window start: ([0-9., ]+)\. Window", text).group(1).split(",")]
+        setup, development, payoff, reaction = marks[:4]
+        return {"kind":"joke", "rubric":dict(entertainment=96, humor=97, surprise=91, context=96, payoff=98, cut=92),
+                "start":max(0, setup - 2), "end":reaction + 3, "setup_at":setup, "development_at":development,
+                "payoff_at":payoff, "reaction_at":reaction, "setup":"A parked car blocks the lane",
+                "payoff":"The driver notices a moment later", "reaction":"The driver backs out of the side road",
+                "evidence":["frame"]}
     marks = [float(x) for x in re.search(r"seconds from the start of the window: ([0-9., ]+)", text).group(1).split(",")]
     setup, payoff = marks[1], marks[-2]
     start, end = max(0.0, setup - 3), payoff + 3
@@ -159,12 +167,12 @@ def test_live(owner, moving, still):
         image = body[1]["inline_data"]["data"]
         check("one mocked vision call saw a small contact sheet and the quiet-scene instructions",
               request.call_count == 1 and entry["state"] == "accepted" and entry["analysis"] == "verified"
-              and "Do not claim what anyone said" in body[0]["text"] and len(image) < 400_000
+              and "Never quote or assign speech" in body[0]["text"] and len(image) < 400_000
               and job["pipeline"]["quiet_reviews"] == 1)
         clip = job["clips"][0]
         check("the clip is visual, uses the gameplay layout, and does not quote the model",
               clip["evidence"] == "visual" and clip["layout"] == "full_gameplay" and clip["hook"] == "THE JOKE LANDS"
-              and "zephyrquote" not in clip["hook"] and clip["score"] == 94)
+              and "zephyrquote" not in clip["hook"] and clip["score"] == 96)
         shown = jobs.public(job)
         public = json.dumps(shown)
         check("the dashboard view hides request times, file names and the mock key",
@@ -208,9 +216,9 @@ def test_live(owner, moving, still):
             nxt = job["candidates"][-1]
             ai._responses.clear()
             candidates._review(job, nxt)
-        check("after the interval a routine scene is reviewed once and not made into a clip",
-              second.call_count == 1 and nxt["state"] == "rejected" and nxt["analysis"] == "no_highlight"
-              and "Routine driving" in nxt["reason"] and len(job["clips"]) == 1)
+        check("after the interval repeated footage is dropped without another review or clip",
+              second.call_count == 0 and nxt["state"] == "rejected" and nxt["analysis"] == "duplicate"
+              and len(job["clips"]) == 1)
 
         with patch.object(config, "QUIET_REVIEWS_PER_HOUR", 1):
             started = time.perf_counter()

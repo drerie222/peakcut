@@ -103,39 +103,39 @@ check("the unused live transcript search is gone", hasattr(brain, "find_live_cli
 gaming = fresh("GTA VI night")
 feed(gaming, 8)
 heard, asr = listen(gaming, phrase(1.0, "clip", "that", "clip", "that"))
-check("a spoken clip-that opens one candidate", heard and len(gaming.manual) == 1 and asr.called)
-req = gaming.manual[0]
-check("the candidate sits around that moment", req["start"] == 0.0 and req["end"] == 3.4)
-check("the reason names the phrase, not the rest of the line", req["why"], 'Someone said "clip that"')
-check("the same shout does not queue a second candidate", len(gaming.manual), 1)
-check("gaming does not ask the word judge", gaming.said, None)
+check("a spoken clip-that flags one moment without creating an automatic clip", heard and asr.called
+      and gaming.said and not gaming.manual and not gaming.job["clips"])
+req = dict(gaming.said)
+check("the review names only the built-in trigger", req["why"], 'Someone said "clip"')
 check("the recognised words are not kept on the session", gaming.words, [])
 check("the recognised words are not written beside the recording", (gaming.dir / "words.json").exists(), False)
-
+gaming.said = None  # the flag is consumed by the ordinary candidate queue
+gaming.t_done = gaming.samples / live.SR
+gaming.clip_last(6)
 clip, queued = open_clip(gaming)
 saved = (gaming.dir / "job.json").read_text(encoding="utf-8")
 gaming._publish()
 captions, source = speaker.captions(gaming.job, clip, gaming.dir / "missing.ts", 0)
 blob = " ".join((saved, str(clip), str(gaming.job.get("live")), str(captions)))
-check("the candidate is queued as a clip without a render starting the words", queued.called and clip["status"] == "queued")
+check("a manual button still queues a clip without the protected words", queued.called and clip["status"] == "queued")
 check("the hook is empty", clip["hook"], "")
 check("a heading check still finds no quote", speaker.hook(clip), "")
 check("there is no description and no highlighted word", clip["description"] == "" and clip["highlight_words"] == [])
 check("the title is the stream title", TOKEN not in clip["title"] and "GTA" in clip["title"])
-check("the score stays at zero, so nothing is posted from this phrase", clip["score"], 0)
+check("the manual clip remains unscored", clip["score"], 0)
 check("subtitles for the mixed track are empty", captions == [] and source == "mixed")
 check("the transcript token is not in the clip, the saved job, the live card or the subtitles", leaked(blob), False)
 check("the live card is not showing a transcript", gaming.job["live"]["lines"] == [] and gaming.job["live"]["words"] == 0)
 
 feed(gaming, 8)
 again, _ = listen(gaming, phrase(0.2, "clip", "that"))
-check("a second shout inside the cooldown does not open another candidate", again and len(gaming.job["clips"]) == 1 and not gaming.manual)
-check("the cooldown does not move later just because the phrase was heard again", gaming.last_trigger, req["end"] - 2)
+check("a second shout inside the cooldown does not open another candidate", again and len(gaming.job["clips"]) == 1 and not gaming.manual and not gaming.said)
+check("the cooldown does not move later just because the phrase was heard again", gaming.last_trigger, req["t"])
 later = gaming.last_trigger + 46
 gaming._gaming_triggers([{"w": "clip", "s": later, "e": later + 0.2}, {"w": "that", "s": later + 0.3, "e": later + 0.5},
                          {"w": TOKEN, "s": later + 0.8, "e": later + 1.1}])
-check("a shout after the cooldown can open one more candidate", len(gaming.manual), 1)
-check("that later candidate still does not keep the other words", leaked(str(gaming.manual)), False)
+check("a shout after the cooldown can open one more candidate", bool(gaming.said) and not gaming.manual)
+check("that later candidate still does not keep the other words", leaked(str(gaming.said)), False)
 
 quiet = fresh("GTA VI night")
 feed(quiet, 8)
@@ -147,9 +147,9 @@ watch = fresh("Just live", {"watchlist": {"key": "twitch:example"}, "trigger_wor
               options={"captions": True, "layout": "blur"})
 feed(watch, 8)
 heard, _ = listen(watch, phrase(2.0, "clip", "it"))
-check("a watchlist stream with no custom phrases still opens a candidate for clip it", heard and len(watch.manual) == 1)
-check("the watchlist candidate does not carry the surrounding words", leaked(str(watch.manual)), False)
-check("an empty trigger list still records that someone said clip", watch.manual[0]["why"], 'Someone said "clip"')
+check("a watchlist stream with no custom phrases still opens a candidate for clip it", heard and bool(watch.said) and not watch.manual)
+check("the watchlist candidate does not carry the surrounding words", leaked(str(watch.said)), False)
+check("an empty trigger list still records that someone said clip", watch.said["why"], 'Someone said "clip"')
 
 custom = fresh("GTA VI night", {"trigger_words": "no shot"})
 feed(custom, 8)
@@ -157,9 +157,9 @@ listen(custom, phrase(1.2, "no", "shot"))
 check("a creator phrase opens one candidate", len(custom.manual) == 1 and custom.manual[0]["why"] == 'Someone said "no shot"')
 check("only that phrase is named", leaked(str(custom.manual)), False)
 
-capped = fresh("GTA VI night")
+capped = fresh("GTA VI night", {"trigger_words":"no shot"})
 for moment in (10, 60, 110, 160):
-    capped._gaming_triggers([{"w": "clip", "s": moment, "e": moment + 0.2}])
+    capped._gaming_triggers([{"w":"no", "s":moment, "e":moment + .2}, {"w":"shot", "s":moment + .2, "e":moment + .4}])
 check("three candidates are the most waiting at once", len(capped.manual), 3)
 
 covered = fresh("GTA VI night")
@@ -179,14 +179,14 @@ with patch.object(transcribe, "transcribe_here", side_effect=refuse) as paused:
 check("a busy model does not open a candidate and does not drop the phrase yet", waiting is False and not busy.manual and paused.called)
 check("the words are still not stored while the model is busy", busy.words, [])
 heard, _ = listen(busy, phrase(1.0, "clip", "it"))
-check("the same audio opens a candidate once the model is free", heard and len(busy.manual) == 1)
-check("clip it is the phrase that was configured", busy.manual[0]["why"], 'Someone said "clip it"')
+check("the same audio opens a candidate once the model is free", heard and bool(busy.said) and not busy.manual)
+check("clip it is the phrase that was configured", busy.said["why"], 'Someone said "clip"')
 
 behind = fresh("GTA VI night")
 feed(behind, 30)
 heard, asr = listen(behind, [{"w": "clip", "s": 0.5, "e": 0.8}, {"w": "that", "s": 0.9, "e": 1.2}])
 check("audio older than the short window is skipped instead of stopping the recording",
-      heard and behind.t_done > 18 and len(behind.pending) < live.SR * 12 * 2 and len(behind.manual) == 1)
+      heard and behind.t_done > 18 and len(behind.pending) < live.SR * 12 * 2 and bool(behind.said) and not behind.manual)
 check("the skipped stretch still does not leave a transcript", behind.words, [])
 
 off = fresh("GTA VI night")
