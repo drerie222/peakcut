@@ -1,0 +1,13 @@
+# Twitch-Aufnahmen erneut verbinden
+
+Die bisherige Fehlermeldung wurde nach einer Serie fehlgeschlagener Streamauflösungen ausgegeben. Der alte Zähler wurde nur bei einem FFmpeg-Exit mit Fehlercode erhöht. Deshalb ließ sich aus null Wiederverbindungen weder der Auslöser noch die Zahl der Versuche ableiten. Die historischen Fehler von xQc und Kai Cenat konnten anhand der vorhandenen Angaben nicht eindeutig einer Plattformursache zugeordnet werden.
+
+PeakCut löst bei jedem Versuch die aktuelle Adresse neu auf. Zwei aufeinanderfolgende Offline-Antworten bestätigen ein Streamende. HTTP-Fehler, Netzwerkfehler, Zeitüberschreitungen, eine fehlende Adresse, FFmpeg-Fehler und ein Capture-Stillstand bleiben als getrennte Codes erkennbar. Pro Störungsserie gibt es bis zu fünf erneute Versuche mit 2 bis höchstens 30 Sekunden Abstand. Am Ende darf eine erste Offline-Antwort noch einmal bestätigt werden. Ab 20 Sekunden neuer Audiodaten beginnt für eine spätere Störung eine neue Serie. Die vorhandene maximale Aufnahmedauer und die Ressourcenlimits bleiben aktiv.
+
+`recording_reconnect_attempts` zählt erneute Auflösungen. `recording_reconnects` zählt Wiederaufnahmen, die nach bereits aufgezeichnetem Material erneut Audiopakete liefern. `recording_faults` enthält bis zu acht kompakte Phasen- und Fehlercodes. Signierte URLs und rohe FFmpeg-Fehlerausgaben werden dabei verworfen. Geschlossene Videosegmente behalten ihre Medienzeit über die Übergänge hinweg. Bei einem endgültigen Aufnahmefehler bleibt der noch vorhandene rollende Puffer unter der bestehenden Rohdaten-Aufbewahrung gespeichert. Die während einer Unterbrechung fehlenden Bilder können nicht nachträglich rekonstruiert werden.
+
+## Prüfung und sicherer Hetzner-Deploy
+
+`python tests/test_twitch_reconnect.py` simuliert abgelaufene URLs, FFmpeg-Ausfälle, Netzwerkfehler, Offline-Meldungen und einen erfolgreichen Reconnect mit einer fehlenden Segmentliste dazwischen. Die Plattform, die CDN-Antworten und signierten Adressen gehören zusätzlich in einen kontrollierten Live-Abnahmetest.
+
+Bei pausierten Aufnahmen gemäß [Hetzner-Anleitung](../HETZNER.md) eine Sicherung und den laufenden Commit erfassen. Nur den App-Container mit dem vorhandenen Compose-Profil aus dem freigegebenen Commit neu bauen. Healthcheck abwarten. Einen freigegebenen Twitch-Teststream beobachten und nach einer kurzen Unterbrechung die Versuche, den Wiederanlauf und die Zeitachse prüfen. Für den Rollback den vorherigen Commit mit dem gleichen Compose-Profil wieder als App bauen. Die vorhandenen Volumes und Einstellungen weiterverwenden. Es gibt keine Datenmigration.
