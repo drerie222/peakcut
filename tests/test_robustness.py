@@ -2,10 +2,11 @@
 monitor on a system it cannot fully measure, a recording whose ffmpeg cannot start, and the admin day totals.
 Runs against the code directly, with its own empty data folder: nothing outside it is touched."""
 import os, sys, tempfile, threading, time
+from unittest.mock import patch
 os.environ["PEAKCUT_DATA"] = tempfile.mkdtemp(prefix="pc-robust-"); os.environ["DATABASE_URL"] = ""
 sys.path.insert(0, ".")
 import sqlalchemy as sa
-from studio import admin, auth, creators, ctx, db, live, load
+from studio import admin, auth, creators, ctx, db, jobs, live, load
 db.init()
 fails = []
 def check(n, ok, x=""):
@@ -49,13 +50,12 @@ time.sleep = real_sleep
 check("without a processor reading the monitor keeps running and still measures the drive", load._state["disk_free"] != 99.0 and len(ticks) > 2, str(load._state))
 
 # ---------------------------------------------------------------- a recording whose ffmpeg cannot start
-class Fake:
-    ended = False
-    job = {}
-    def _ingest_loop(self): raise FileNotFoundError("ffmpeg")
-f = Fake()
-live.Session._ingest(f)
-check("a recording that fails to start is marked ended, with the reason", f.ended and "Recording stopped" in f.job.get("error", ""), str(f.job))
+with ctx.as_user(auth.local_user().id):
+    f = live.Session(jobs.create({"type":"live", "name":"Test"}, {}, enqueue=False, kind="live"), creators.DEFAULTS)
+    with patch.object(f, "_ingest_loop", side_effect=FileNotFoundError("ffmpeg")):
+        f._ingest()
+check("a recording that fails to start is marked ended, with a safe reason",
+      f.ended and f.job["recording_faults"][-1]["code"] == "capture_internal", str(f.job))
 
 # ---------------------------------------------------------------- the admin day totals
 def noon(days_ago):      # midday of that calendar day, so no row sits near a day's edge

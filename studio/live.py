@@ -1,6 +1,7 @@
 """Live sessions: record a stream into a rolling buffer, transcribe as it goes, let the AI pick clips."""
 import collections
 import json
+import math
 import re
 import socket
 import ssl
@@ -45,7 +46,45 @@ def _trim_names(users: dict, second: int, kept: int) -> int:
 
 
 class CaptureUnavailable(NotLive):
-    pass
+    def __init__(self, code="resolve_error"):
+        self.code = code
+        super().__init__("The platform could not provide a playable live stream.")
+
+
+_HTTP_FAILURE = re.compile(r"\b(?:HTTP(?: error|/\d(?:\.\d)?)?|server returned)\s+([45]\d\d)\b", re.I)
+_OFFLINE = re.compile(r"\b(?:is (?:not (?:currently )?live|currently offline|offline)|no live stream)\b", re.I)
+_RECONNECT_LIMIT = 5
+_STABLE_SECONDS = 20
+
+
+def _failure_code(message, default):
+    match = _HTTP_FAILURE.search(message)
+    if match:
+        return f"http_{match[1]}"
+    if re.search(r"timed?\s*out|timeout|deadline exceeded", message, re.I):
+        return "timeout"
+    if re.search(r"connection (?:reset|refused|aborted)|network is unreachable|name resolution|"
+                 r"nodename nor servname|remote end closed|broken pipe", message, re.I):
+        return "network_error"
+    return default
+
+
+def _resolve_failure(exc):
+    # Inspect the underlying extractor errors, then discard the message and any signed URLs it contained.
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        code = getattr(exc, "status", None) or getattr(exc, "status_code", None)
+        if isinstance(code, int) and 400 <= code <= 599:
+            return f"http_{code}"
+        message = str(exc)
+        failure = _failure_code(message, "resolve_error")
+        if failure != "resolve_error":
+            return failure
+        if _OFFLINE.search(message):
+            return "offline"
+        exc = getattr(exc, "cause", None) or exc.__cause__ or exc.__context__
+    return "resolve_error"
 
 
 def media_safe(e) -> str:
@@ -75,24 +114,31 @@ def resolve(url: str, height=None) -> dict:
     constraint = f"[height<={height}][fps<=?{config.LIVE_FPS}]"
     fallback = f"[height<=?{height}][fps<=?{config.LIVE_FPS}]"
     opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "logger": _Quiet(), "socket_timeout": 15,
+            "retries": 0, "extractor_retries": 0,
             "format": f"bv*{constraint}+ba/b{constraint}/bv*{fallback}+ba/b{fallback}",
             "format_sort": ["height", "fps", "tbr", "abr"], "format_sort_force": True}
     if media.is_youtube(url) and media.youtube_paused():
-        raise NotLive(media.YT_BLOCKED)
+        raise CaptureUnavailable("youtube_access_refused")
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=False)
     except Exception as e:  # noqa: BLE001
         if media.note_refusal(url, e):
-            raise NotLive(media.YT_BLOCKED) from e
-        raise CaptureUnavailable("The platform could not provide a playable live stream.") from None
+            raise CaptureUnavailable("youtube_access_refused") from None
+        code = _resolve_failure(e)
+        if code == "offline":
+            raise NotLive("This channel is not live right now.") from None
+        raise CaptureUnavailable(code) from None
     if not info or not info.get("is_live"):
         raise NotLive("This channel is not live right now.")
     fmts = info.get("requested_formats") or [info]
+    urls = [fmt.get("url") for fmt in fmts]
+    if not all(urls):
+        raise CaptureUnavailable("missing_stream_address")
     title = info.get("title") or ""
     if "(live)" in title and info.get("description"):  # Twitch puts the real stream title here
         title = str(info["description"]).splitlines()[0][:120]
-    return {"urls": [f["url"] for f in fmts], "title": title,
+    return {"urls": urls, "title": title,
             "uploader": info.get("uploader") or info.get("channel") or ""}
 
 
@@ -418,73 +464,129 @@ class Session:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             proc.kill()
+            proc.wait()
 
     def _ingest(self):
         """Record the stream. However this ends, even when ffmpeg cannot start at all, the session is marked as
         ended, so it stops showing as recording and gives its place to the next one."""
         try:
             self._ingest_loop()
-        except Exception as e:  # noqa: BLE001
-            self.job["error"] = f"Recording stopped: {media_safe(e)}"
+        except Exception:  # noqa: BLE001
+            self.job["error"] = "Recording stopped unexpectedly (capture_internal)."
+            self._recording_fault("capture", "capture_internal")
         finally:
             self.ingesting = False
             self.ended = True
 
+    def _recording_fault(self, phase, code):
+        diagnostic = {"phase": phase, "code": code, "at": round(time.time())}
+        history = self.job.setdefault("recording_faults", [])
+        history.append(diagnostic)
+        del history[:-8]
+        try:
+            jobs.save(self.job)
+        except OSError:
+            pass  # the session can still wind down when the disk has stopped accepting writes
+
     def _ingest_loop(self):
-        fails = 0
+        consecutive = offline = 0
+        attempt = 0
         url = self.job["source"]["url"]
         while not self.stop_flag.is_set():
+            if attempt:
+                count = self.job.get("recording_reconnect_attempts", 0) + 1
+                self.job.update(recording_reconnect_attempts=count, stage="Reconnecting to the stream")
+                jobs.save(self.job)
+            attempt += 1
+            cap = (config.LIVE_HEIGHT, min(720, config.LIVE_HEIGHT), min(480, config.LIVE_HEIGHT))[min(consecutive, 2)]
             try:
-                cap = (config.LIVE_HEIGHT, min(720, config.LIVE_HEIGHT), min(480, config.LIVE_HEIGHT))[min(fails, 2)]
                 info = resolve(url, cap)
-            except NotLive as e:
-                fails += 1
-                if fails >= 3:
-                    if self.samples == 0:
-                        self.job["error"] = f"Could not start recording: {e}"
-                    elif isinstance(e, CaptureUnavailable):
-                        self.job["error"] = "The platform could not reconnect the recording."
-                    break
-                self.stop_flag.wait(min(20, 2 ** fails * 2))
-                continue
-            if not self.job.get("uploader"):
-                self.job.update(title=info["title"], uploader=info["uploader"])
-            if self.part:
-                self._scan_segments()  # close the preceding timeline before opening a new part
+            except CaptureUnavailable as exc:
+                phase, code = "resolve", exc.code
+                offline = 0
+            except NotLive:
+                phase, code = "resolve", "offline"
+                offline += 1
+            else:
+                offline = 0
+                got, code = self._capture(info)
+                phase = "capture"
+                if got >= SR * _STABLE_SECONDS:
+                    consecutive = 0
+            if self.stop_flag.is_set():
+                break
+            self._recording_fault(phase, code)
+            if offline >= 2:
+                if not self.samples:
+                    self.job["error"] = "This channel is not live right now."
+                break
+            consecutive += 1
+            if consecutive > _RECONNECT_LIMIT and not (offline == 1 and consecutive == _RECONNECT_LIMIT + 1):
+                action = "reconnect" if self.samples else "start recording"
+                self.job["error"] = f"The platform could not {action} ({phase}: {code})."
+                self.end_note = "Stream connection could not be restored"
+                break
+            self.stop_flag.wait(min(30, 2 ** consecutive))
+        self.ended = True
+
+    def _capture(self, info):
+        if not self.job.get("uploader"):
+            self.job.update(title=info["title"], uploader=info["uploader"])
+        with self.lock:
+            if self.stop_flag.is_set():
+                return 0, "stopped"
             self.part += 1
-            with self.lock:
-                self.seg_clock = max(self.seg_clock, self.samples / SR)
-                self.job.setdefault("recording_offsets", {})[str(self.part)] = self.seg_clock
-            p = f"p{self.part:02d}"
-            cmd = ["ffmpeg", "-v", "error", "-reconnect", "1", "-reconnect_streamed", "1",
-                   "-reconnect_delay_max", "10"]
-            for u in info["urls"]:
-                cmd += [*load.ffmpeg_threads(), "-rw_timeout", "15000000", "-i", u]
-            a_in = "1:a:0" if len(info["urls"]) > 1 else "0:a:0"
-            track = speaker.declared_track(self.job.get("game_mic_track"))
-            mic = ["-map", f"{a_in[:-1]}{track - 1}?"] if track else []
-            cmd += ["-map", "0:v:0", "-map", a_in, *mic, "-c", "copy", "-f", "segment", "-segment_time", str(SEG_SEC),
-                    "-reset_timestamps", "1", "-segment_format", "mpegts", "-segment_list", f"{p}.csv",
-                    "-segment_list_type", "csv", f"{p}_%05d.ts",
-                    "-map", a_in, "-vn", "-ac", "1", "-ar", str(SR), "-f", "s16le", "pipe:1"]
-            with self.lock:
-                if self.stop_flag.is_set():
-                    break
-                self.proc = subprocess.Popen(cmd, cwd=self.buf, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                             creationflags=media.NO_WINDOW)
-            guard_stop = threading.Event()
-            self.last_capture = time.monotonic()
-            threading.Thread(target=self._capture_guard, args=(self.proc, guard_stop), daemon=True).start()
-            got = 0
-            while True:
-                data = self.proc.stdout.read(SR * 2)  # one second of 16-bit mono
+            self.seg_clock = max(self.seg_clock, self.samples / SR)
+            self.job.setdefault("recording_offsets", {})[str(self.part)] = self.seg_clock
+        jobs.save(self.job)
+        p = f"p{self.part:02d}"
+        cmd = ["ffmpeg", "-v", "error", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "4"]
+        for url in info["urls"]:
+            cmd += [*load.ffmpeg_threads(), "-rw_timeout", "15000000", "-i", url]
+        a_in = "1:a:0" if len(info["urls"]) > 1 else "0:a:0"
+        track = speaker.declared_track(self.job.get("game_mic_track"))
+        mic = ["-map", f"{a_in[:-1]}{track - 1}?"] if track else []
+        cmd += ["-map", "0:v:0", "-map", a_in, *mic, "-c", "copy", "-f", "segment", "-segment_time", str(SEG_SEC),
+                "-reset_timestamps", "1", "-segment_format", "mpegts", "-segment_list", f"{p}.csv",
+                "-segment_list_type", "csv", f"{p}_%05d.ts",
+                "-map", a_in, "-vn", "-ac", "1", "-ar", str(SR), "-f", "s16le", "pipe:1"]
+        with self.lock:
+            if self.stop_flag.is_set():
+                return 0, "stopped"
+            try:
+                proc = self.proc = subprocess.Popen(cmd, cwd=self.buf, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                                     stdin=subprocess.DEVNULL, creationflags=media.NO_WINDOW)
+            except OSError:
+                return 0, "ffmpeg_start_failed"
+        guard_stop, stalled = threading.Event(), threading.Event()
+        self.last_capture = time.monotonic()
+        guard = threading.Thread(target=self._capture_guard, args=(proc, guard_stop, stalled), daemon=True)
+        guard.start()
+        diagnostic = []
+
+        def read_errors():
+            for line in iter(lambda: proc.stderr.readline(4096), b""):
+                code = _failure_code(line.decode(errors="replace"), "")
+                if code:
+                    diagnostic[:] = [code]
+
+        errors = threading.Thread(target=read_errors, daemon=True)
+        errors.start()
+        got = 0
+        try:
+            while data := proc.stdout.read(SR * 2):
+                data = data[:len(data) // 2 * 2]
                 if not data:
-                    break
-                data = data[: len(data) // 2 * 2]
-                got += len(data)
+                    continue
+                if not got:
+                    if self.samples:
+                        self.job["recording_reconnects"] = self.job.get("recording_reconnects", 0) + 1
+                    self.job["stage"] = "Recording"
+                    jobs.save(self.job)
+                got += len(data) // 2
                 self.last_capture = time.monotonic()
                 x = np.frombuffer(data, dtype=np.int16).astype(np.float32) / 32768.0
-                level = float(20 * np.log10(np.sqrt((x ** 2).mean() + 1e-10))) if len(x) else -100.0
+                level = float(20 * np.log10(np.sqrt((x ** 2).mean() + 1e-10)))
                 with self.lock:
                     self.pending += data
                     self.samples += len(data) // 2
@@ -496,30 +598,29 @@ class Session:
                     self.job["error"] = "Recording paused because transcription fell behind."
                     self.stop(self.job["error"])
                     break
-            self.proc.wait()
+        finally:
+            self._force_stop(proc)
             guard_stop.set()
-            if self.proc.returncode and not self.stop_flag.is_set():
-                self.job["recording_reconnects"] = self.job.get("recording_reconnects", 0) + 1
-            fails = 0 if got > SR * 2 * 20 else fails + 1
-            if fails >= 3:
-                if self.proc.returncode and not self.stop_flag.is_set():
-                    self.job["error"] = "The live source stopped delivering audio and video after reconnects."
-                break
-            self.stop_flag.wait(3)
-        if not self.samples and not self.stop_flag.is_set() and not self.job.get("error"):
-            self.job["error"] = "The live stream did not deliver usable audio and video."
-        self.ended = True
+            errors.join(timeout=2)
+            proc.stdout.close()
+            proc.stderr.close()
+            # FFmpeg has closed its CSV before the next connection receives a timestamp.
+            self._scan_segments()
+        code = ("capture_stalled" if stalled.is_set() else diagnostic[0] if diagnostic else
+                "ffmpeg_exit" if proc.returncode else "capture_eof")
+        return got, code
 
-    def _capture_guard(self, proc, stop):
+    def _capture_guard(self, proc, stop, stalled):
         while not stop.wait(5):
             if proc.poll() is not None:
                 return
             if time.monotonic() - self.last_capture >= config.LIVE_STALL_SECONDS:
+                stalled.set()
                 proc.terminate()
                 self._force_stop(proc)
                 return
 
-    def _scan_segments(self):
+    def _scan_segments(self, *, recover=False):
         """Pick up closed segments, then measure one actual file per connection."""
         probe_at = None
         with self.lock:
@@ -528,18 +629,26 @@ class Session:
                 if not f.exists():
                     continue
                 rows = [r.split(",") for r in f.read_text(encoding="utf-8", errors="ignore").splitlines() if r.count(",") >= 2]
-                for name, a, b in (r[:3] for r in rows[self.csv_seen.get(i, 0):]):
+                seen = self.csv_seen.get(i, 0)
+                if rows and not seen:
+                    self.seg_clock = max(self.seg_clock, self.job.get("recording_offsets", {}).get(str(i), 0))
+                for name, a, b in (r[:3] for r in rows[seen:]):
                     try:
-                        dur = max(0.0, float(b) - float(a))
+                        dur = float(b) - float(a)
                     except ValueError:
                         continue
+                    if not math.isfinite(dur) or dur <= 0 or not re.fullmatch(rf"p{i:02d}_\d+\.ts", name):
+                        continue
                     source = self.buf / name
-                    self.segments.append((source, self.seg_clock, self.seg_clock + dur))
+                    if source.is_file():
+                        self.segments.append((source, self.seg_clock, self.seg_clock + dur))
                     self.seg_clock += dur
-                    if i == self.part and self.job.get("recording_probe_part") != i and source.is_file():
+                    if not recover and i == self.part and self.job.get("recording_probe_part") != i and source.is_file():
                         self.job["recording_probe_part"] = i
                         probe_at = source
                 self.csv_seen[i] = len(rows)
+            if recover:
+                return
             keep_from = self.seg_clock - self.settings["buffer_min"] * 60
             spans = [(c["start"] - PAD, c["end"] + PAD) for c in self.job["clips"]
                      if c.get("status") in ("queued", "rendering") and not c.get("src")]
@@ -1200,8 +1309,9 @@ class Session:
         def cleanup():  # runs after any queued renders, then frees the buffer
             while self.ingesting:
                 time.sleep(0.2)
-            for f in self.buf.glob("*"):
-                f.unlink(missing_ok=True)
+            if not self.job.get("error"):
+                for f in self.buf.glob("*"):
+                    f.unlink(missing_ok=True)
             self.finished = True
             SESSIONS.pop(self.job["id"], None)
 
@@ -1213,22 +1323,9 @@ def recover(job):
     c = creators.get(job["creator"]) or dict(creators.DEFAULTS)
     s = Session(job, c)
     s.ended, s.end_note = True, "Recording stopped when the studio closed"
-    s.part = len(list(s.buf.glob("p*.csv")))
-    s.seg_clock = 0.0
-    s.csv_seen = {}
-    with s.lock:
-        for i in range(1, s.part + 1):
-            s.seg_clock = max(s.seg_clock, job.get("recording_offsets", {}).get(str(i), 0))
-            f = s.buf / f"p{i:02d}.csv"
-            rows = [r.split(",") for r in f.read_text(encoding="utf-8", errors="ignore").splitlines() if r.count(",") >= 2]
-            for name, a, b in (r[:3] for r in rows):
-                try:
-                    dur = max(0.0, float(b) - float(a))
-                except ValueError:
-                    continue
-                s.segments.append((s.buf / name, s.seg_clock, s.seg_clock + dur))
-                s.seg_clock += dur
-            s.csv_seen[i] = len(rows)
+    s.part = max((int(path.stem[1:]) for path in s.buf.glob("p*.csv")
+                  if re.fullmatch(r"p\d+", path.stem)), default=0)
+    s._scan_segments(recover=True)
     try:
         s.words = json.loads((s.dir / "words.json").read_text(encoding="utf-8"))
     except Exception:  # noqa: BLE001
