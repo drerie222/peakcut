@@ -1141,6 +1141,20 @@ def rerender(jid: str, cid: str, body: dict = Body(...)):
     return jobs.public(job)
 
 
+@app.put("/api/jobs/{jid}/clips/{cid}/rating")
+def rate_clip(jid: str, cid: str, body: dict = Body(...)):
+    job = _job_or_404(jid)
+    _throttle("clip-rating:" + ctx.uid(), 60, 60)
+    try:
+        return jobs.rate_clip(job, cid, body.get("version"), body.get("rating"), body.get("reasons", []))
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
 @app.delete("/api/jobs/{jid}")
 def delete_job(jid: str):
     job = _job_or_404(jid)

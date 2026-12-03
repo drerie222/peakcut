@@ -69,6 +69,7 @@ def main() -> int:
                 ("clearer encode when the processor has room", ["tests/test_quality_spare.py"]),
                 ("24x7 quotas, capture and recovery", ["tests/test_24x7.py"]),
                 ("quiet gaming scenes", ["tests/test_quiet_reviews.py"]),
+                ("entertainment scoring, recovery and clip ratings", ["tests/test_entertainment_quality.py"]),
                 ("Hetzner scheduling, resource limits, retention and drafts", ["tests/test_hetzner.py"]),
                 ("the new-version notice", ["tests/test_updates.py"]),
                 ("a jump in loudness or chat", ["tests/test_spikes.py"]),

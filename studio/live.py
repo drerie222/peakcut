@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import alerts, auth, brain, config, creators, ctx, facecam, games, jobs, load, media, render, speaker, transcribe, usage
+from . import alerts, auth, brain, config, creators, ctx, entertainment, facecam, games, jobs, load, media, render, speaker, transcribe, usage
 
 # ":username!user@host PRIVMSG #channel :the message"
 _NICK = re.compile(r"(?m)^:([A-Za-z0-9_]{2,25})!")
@@ -320,7 +320,9 @@ class Session:
                 return
             jpeg, _, activity = facecam.frame_sheet(segments, candidates.sample_times(start, end))
             stats = self.job.setdefault("pipeline", {})
-            if jpeg and activity >= candidates.QUIET_MOTION:
+            speech_possible = (config.ENTERTAINMENT_SPEECH_SECONDS and transcribe.model_ready()
+                               and sum(level > -50 for level in self.db[int(start):int(end)]) >= 5)
+            if jpeg and (activity >= candidates.QUIET_MOTION or speech_possible):
                 self.quiet_hold = (start, end)
             elif not jpeg:
                 stats["quiet_unreadable"] = stats.get("quiet_unreadable", 0) + 1
@@ -339,7 +341,7 @@ class Session:
         settings = dict(self.settings, layout=self._clip_layout())
         peak = round((hold_start + hold_end) / 2, 2)
         ok = candidates.enqueue(self.job, settings, segments, round(hold_start, 2), round(hold_end, 2),
-                                peak, "Quiet review", quiet=True)
+                                peak, "Quiet review", quiet=True, context=self._review_signals(hold_start, hold_end))
         self.quiet_hold = None
         if ok:
             self.last_quiet_sent = end
@@ -773,7 +775,7 @@ class Session:
         win = [] if gameplay else [w for w in self.words if ws <= w["s"] <= now]
         recent = [c for c in self.job["clips"] if c.get("score", 0) > 0 and time.time() - c.get("made_at", 0) < 3600]
         last_clip = max((c.get("made_at", 0) for c in self.job["clips"]), default=self.started_at)
-        must = st["must_clip_min"] > 0 and time.time() - last_clip >= st["must_clip_min"] * 60
+        must = not why and st["must_clip_min"] > 0 and time.time() - last_clip >= st["must_clip_min"] * 60
         verdict = {"t": round(now), "transcript": None, "reaction": None, "trigger": why}
         if len(recent) >= st["live_per_hour"] and not must:
             self.skipped += 1
@@ -860,6 +862,11 @@ class Session:
             return False
         return self._retain_highlight(a, b, peak, why)
 
+    def _review_signals(self, start, end):
+        with self.lock:
+            chat = self.chat if self.chat_on or self.chat_total else None
+            return entertainment.signal_summary(start, end, self.db, chat)
+
     def _retain_highlight(self, start, end, peak, signal):
         from . import candidates
         settings = dict(self.settings, layout=self._clip_layout())
@@ -867,7 +874,8 @@ class Session:
         with self.lock:
             if self.segments and self.segments[-1][2] < end and not self.ended:
                 return None  # the last segment hasn't been closed by FFmpeg yet
-            return candidates.enqueue(self.job, settings, self.segments, start, end, peak, signal)
+            return candidates.enqueue(self.job, settings, self.segments, start, end, peak, signal,
+                                      context=self._review_signals(start, end))
 
     def _verdict(self, v, result):
         self.verdicts.append(dict(v, result=result))
@@ -916,6 +924,8 @@ class Session:
         phrases = [p.strip().lower() for p in self.settings.get("trigger_words", "").split(",") if p.strip()]
         key = [re.sub(r"[^a-z0-9']", "", w["w"].lower()) for w in new_words or []]
         for p in phrases:
+            if self.CLIP_WORDS.fullmatch(p):
+                continue  # built-in variants only submit a review
             parts = [re.sub(r"[^a-z0-9']", "", x) for x in p.split()]
             if not parts or any(not part for part in parts):
                 continue
@@ -930,7 +940,7 @@ class Session:
         return found[0]
 
     def _gaming_triggers(self, new_words):
-        """Open one clip around a spoken trigger. The words themselves are not kept."""
+        """Custom triggers remain manual. A generic request to clip only schedules a review."""
         hit = self._trigger_hit(new_words)
         if not hit:
             return
@@ -943,7 +953,10 @@ class Session:
                 self.last_trigger = t
                 return
             self.last_trigger = t
-            self.manual.append({"start": start, "end": end, "why": why})
+            if why == 'Someone said "clip"':
+                self.said = self.said or {"t": t, "why": why}
+            else:
+                self.manual.append({"start": start, "end": end, "why": why})
 
     def _manual_step(self):
         with self.lock:
@@ -1001,8 +1014,12 @@ class Session:
             meta = media.probe(segs[0][0])
             self.job.update(width=meta["width"], height=meta["height"])
         lst = self.dir / "clips" / f"{clip['id']}.txt"
-        lst.write_text("".join(f"file '{s[0].as_posix()}'\n" for s in segs), encoding="utf-8")
-        src = self.dir / "clips" / f"{clip['id']}.src.ts"
+        indexed = clip.get("entertainment")
+        # A local index lets FFmpeg seek to the selected beat without re-encoding the source.
+        lst.write_text("".join(f"file '{path.as_posix()}'\n" + (f"duration {b - a:.6f}\n" if indexed else "")
+                               for path, a, b in segs), encoding="utf-8")
+        suffix = "mkv" if indexed else "ts"
+        src = self.dir / "clips" / f"{clip['id']}.src.{suffix}"
         parts = {s[0].stem.split("_")[0] for s in segs}
         mic = len(parts) == 1 and bool(speaker.declared_track(self.job.get("game_mic_track")))
         mapping = ["-map", "0:v:0", "-map", "0:a:0"] + (["-map", "0:a:1?"] if mic else [])
@@ -1127,8 +1144,16 @@ class Session:
                 if self.user_stopped:
                     pass
                 elif said and (self.t_done >= said["t"] + self.SAID_AFTER or (self.ended and not busy)):
+                    if self._game_audio():
+                        end = min(self.t_done, said["t"] + self.SAID_AFTER)
+                        start = max(0, end - max(55, self.settings["min_len"] + 5))
+                        if end - start >= self.settings["min_len"] and start <= said["t"] < end:
+                            if self._retain_highlight(start, end, said["t"], "Spoken trigger review") is None:
+                                time.sleep(.25)
+                                continue
+                    else:
+                        self._ask_ai((said["t"] - self.SAID_BEFORE, said["t"] + self.SAID_AFTER), said["why"])
                     self.said = None
-                    self._ask_ai((said["t"] - self.SAID_BEFORE, said["t"] + self.SAID_AFTER), said["why"])
                 elif sp and (self.t_done >= sp["t"] + after or (self.ended and not busy)):
                     signal = "Jump: " + sp["why"]
                     if speaker.protected(self.job, self.settings):

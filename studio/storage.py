@@ -278,7 +278,7 @@ def _output_paths(job, clip):
         paths.append(folder / cover)
     src = str(clip.get("src") or "")
     src_path = Path(src) if src else None
-    if src_path and src_path.name and re.fullmatch(r"[\w-]+\.src\.ts", src_path.name):
+    if src_path and re.fullmatch(r"[\w-]+\.src\.(?:ts|mkv)", src_path.name):
         paths.append(folder / src_path.name)
     seen = []
     for path in paths:
@@ -305,7 +305,7 @@ def prune_outputs(now=None):
                 continue
             changed = False
             for clip in job.get("clips", []):
-                if clip.get("status") != "done" or clip.get("outputs_expired"):
+                if clip.get("status") not in {"done", "held"} or clip.get("outputs_expired"):
                     continue
                 why = _clip_kept(job, clip, downloads)
                 cutoff = hold if why else normal
@@ -330,7 +330,7 @@ def prune_outputs(now=None):
                     continue
                 clip["outputs_expired"] = True
                 clip["retention"] = "Removed to free disk space."
-                if any(p.name.endswith(".src.ts") for p in existing):
+                if any(p.name.endswith((".src.ts", ".src.mkv")) for p in existing):
                     clip["raw_expired"] = True
                 removed += 1
                 freed += freed_here
@@ -360,7 +360,10 @@ def _raw_candidates(now, min_age):
             for clip in job.get("clips", []):
                 if not re.fullmatch(r"[\w-]+", clip.get("id") or ""):
                     continue
-                path = folder / "clips" / f"{clip['id']}.src.ts"
+                name = Path(clip.get("src") or "").name
+                if name not in {f"{clip['id']}.src.ts", f"{clip['id']}.src.mkv"}:
+                    continue
+                path = folder / "clips" / name
                 if clip.get("src") == str(path):
                     paths.append((path, folder / "clips", clip))
             buf = folder / "buffer"
@@ -389,7 +392,7 @@ def _output_candidates(now, downloads):
             if not _idle_job(job, sessions):
                 continue
             for clip in job.get("clips", []):
-                if clip.get("status") != "done" or clip.get("outputs_expired"):
+                if clip.get("status") not in {"done", "held"} or clip.get("outputs_expired"):
                     continue
                 if _clip_kept(job, clip, downloads):
                     continue
@@ -448,7 +451,7 @@ def _relieve_size(now):
             continue
         clip["outputs_expired"] = True
         clip["retention"] = "Removed to free disk space."
-        if any(p.name.endswith(".src.ts") for p in paths):
+        if any(p.name.endswith((".src.ts", ".src.mkv")) for p in paths):
             clip["raw_expired"] = True
         with ctx.as_user(job["user"]):
             jobs.save(job)
@@ -557,7 +560,10 @@ def prune_recordings(now=None):
             for clip in job["clips"]:
                 if not re.fullmatch(r"[\w-]+", clip["id"]):
                     continue
-                path = folder / "clips" / f"{clip['id']}.src.ts"
+                name = Path(clip.get("src") or "").name
+                if name not in {f"{clip['id']}.src.ts", f"{clip['id']}.src.mkv"}:
+                    continue
+                path = folder / "clips" / name
                 if clip.get("src") == str(path) and expire(path, folder / "clips"):
                     clip["raw_expired"] = changed = True
                     removed += 1

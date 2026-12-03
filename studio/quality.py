@@ -91,6 +91,26 @@ def _clear_opening(frames):
     return len(frames) >= 3 and _visible(frames[:3]).all()
 
 
+def caption_timing_issue(words, start, end):
+    last = -math.inf
+    for word in words:
+        s, e = word["s"], word["e"]
+        if not (math.isfinite(s) and math.isfinite(e) and start - 1 <= s <= end + 1 and s <= e <= end + 2 and s >= last):
+            return "Caption timecodes did not match the selected media."
+        last = s
+    return None
+
+
+@load.serial_work
+def _readable_audio(path, start):
+    try:
+        media.run([_FFMPEG, "-v", "error", "-xerror", "-ss", f"{start:.3f}", *load.ffmpeg_threads(),
+                   "-i", str(path), "-t", "1.5", "-map", "0:a:0", "-vn", "-f", "null", "-"], timeout=12)
+        return True
+    except (RuntimeError, OSError):
+        return False
+
+
 def review(path, clip, version, *, gameplay=False, source_issue=None):
     """Preflight the finished asset. Results only apply to the version that was decoded."""
     issues = [source_issue] if source_issue else []
@@ -123,6 +143,17 @@ def review(path, clip, version, *, gameplay=False, source_issue=None):
             middle = samples(path, duration * 0.5, min(1.5, duration * 0.4), **opts)
             if not _visible(middle).any():
                 issues.append("Gameplay is black or unreadable midway through the clip.")
+        if clip.get("entertainment"):
+            setup, _, payoff, reaction = clip["entertainment"]["beats"]
+            if not clip["start"] <= setup < payoff < reaction <= clip["end"]:
+                issues.append("The final cut lost the reviewed setup or reaction.")
+            closing = samples(path, max(0, duration - 1.5), 1.5, **opts)
+            if len(closing) < 3 or not _visible(closing[-3:]).all():
+                issues.append("The end of the clip is black or unreadable.")
+            if not _readable_audio(path, max(0, min(duration - 1.5, payoff - clip["start"]))):
+                issues.append("The rendered audio around the payoff could not be decoded.")
+            if clip.get("facecam") and not clip.get("facecam_checked"):
+                issues.append("The facecam position could not be confirmed.")
     return {"version": version, "revision": REVIEW_REVISION, "issues": issues}
 
 
