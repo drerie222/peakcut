@@ -1,6 +1,6 @@
 # PeakCut-Roadmap
 
-Stand: 3. Dezember 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster, Aufbewahrung, die Plattenbremse, zwei Aufnahmeplätze, das Schließen von Pull Request #2, die lokalen Trigger-Wörter, der behaltene Live-Mix, Sprecher-Untertitel nur bei passendem Stimmabdruck, die klarere Kodierung, wenn die CPU Luft hat, die drei offenen Punkte M2–M4 vor dem ersten Deploy, und das Kartenlayout der Post-Warteschlange auf dem Telefon.
+Stand: 3. Dezember 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster, Aufbewahrung, die Plattenbremse, zwei Aufnahmeplätze, das Schließen von Pull Request #2, die lokalen Trigger-Wörter, der behaltene Live-Mix, Sprecher-Untertitel nur bei passendem Stimmabdruck, die klarere Kodierung, wenn die CPU Luft hat, die drei offenen Punkte M2–M4 vor dem ersten Deploy, das Kartenlayout der Post-Warteschlange auf dem Telefon, und die Liste „Wartet auf dich“.
 
 Jede Zeile ist eine Aufgabe zum Abhaken. Aufwand meint den Umfang der Änderung, keine Kalenderdauer.
 
@@ -76,7 +76,7 @@ Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen ec
   - Kosten: keine
   - Server: nein
 
-- [ ] **Review-Schlange im Dashboard enger an den Betrieb legen.** Kandidaten, Ablehnungsgrund, 429-Wartezeit und Buffer-Status gibt es schon (`docs/OPERATIONS.md`). Als Nächstes eine einzige Liste „wartet auf dich“: zurückgehaltene Entwürfe, fehlgeschlagene Schritte mit **Retry**, volle Platte. Weiter kein Autopost.
+- [x] **Review-Schlange im Dashboard enger an den Betrieb legen.** Erledigt auf diesem Branch. **Wartet auf dich** ist eine Liste in der Navigation, mit Zähler. Sie sammelt gehaltene Clips mit dem fehlgeschlagenen Check, gehaltene Entwürfe, Buffer-Entwürfe zur Prüfung, fehlgeschlagenen Render und Export, Aufnahme-Fehlercodes, 429-Warten und eine Platte nahe der Reserve. Jede Zeile nennt den Grund und öffnet den Clip oder den Job. **Retry** gibt es für einen fehlgeschlagenen Render, einen fehlgeschlagenen Buffer-Export und einen fehlgeschlagenen Highlight-Schritt. Ein gehaltener Clip wird dort nicht freigegeben: das bleibt im Editor, von Hand. Die Liste postet nicht und legt keinen Entwurf an. `/api/status` und `/api/sync` liefern die Liste mit; eine unveränderte Sync-Antwort bleibt das Token. Die Telefonkarten aus Pull Request #19 bleiben: die Watchlist eine Spalte mit 44-Pixel-Zielen, jede andere `table.stack` zwei flexible Spalten.
   - Aufwand: mittel (`web/index.html`, vorhandene API)
   - Kosten: keine
   - Server: nein

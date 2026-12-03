@@ -24,8 +24,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 
 from . import admin as admins
 from . import account, load, watchlist
-from . import (accounts, ai, alerts, auth, buffer, config, creators, ctx, db, discord_clips, jobs, live, media, posting,
-               profiles, render, safe, transcribe, usage)
+from . import (accounts, ai, ai_limits, alerts, auth, buffer, config, creators, ctx, db, discord_clips, jobs, live, media,
+               posting, profiles, render, safe, transcribe, usage, waiting)
 
 from . import tools as _tools  # noqa: E402
 
@@ -743,6 +743,12 @@ def google_callback(request: Request, code: str = "", state: str = "", error: st
 
 
 # ================================================================ app status
+def _waiting_payload() -> dict:
+    """The same jobs sync already loads. No extra poll and no call out to Buffer or the AI provider."""
+    return waiting.snapshot(jobs.list_jobs(), disk_full=load.disk_full(), disk_tight=load.disk_tight(),
+                            ai=ai_limits.limiter.status())
+
+
 @app.get("/api/status")
 def status(request: Request):
     from . import notices
@@ -755,7 +761,8 @@ def status(request: Request):
             "watchlist": {"limit": watchlist.recording_limit(), "ceiling": min(30, config.MAX_LIVE_TOTAL, config.MAX_LIVE_PER_USER),
                           "buffer": bool(me_.is_admin and accounts.settings()["watch_buffer"])},
             "youtube": accounts.youtube_ready(), "connect": {p: accounts.can_connect(p) for p in accounts.PLATFORM_NAMES}, "max_upload_mb": config.MAX_UPLOAD_MB, "upload_part_mb": config.UPLOAD_PART_MB, "max_batch": config.MAX_ACTIVE_JOBS_PER_USER,
-            "styles": {k: v["label"] for k, v in render.STYLES.items()}, "layouts": render.LAYOUTS}
+            "styles": {k: v["label"] for k, v in render.STYLES.items()}, "layouts": render.LAYOUTS,
+            **_waiting_payload()}
 
 
 # ================================================================ videos
@@ -853,7 +860,8 @@ def sync(v: str = ""):
         return _sync_unchanged(v) or {"v": token}
     from . import notices
     payload = {"v": token, "jobs": [jobs.public(j) for j in jobs.list_jobs()], "creators": _creator_rows(),
-               "accounts": accounts.list_accounts(), "ai": usage.brief(), "unread": notices.unread()}
+               "accounts": accounts.list_accounts(), "ai": usage.brief(), "unread": notices.unread(),
+               **_waiting_payload()}
     decisions = watchlist.decisions()
     if decisions:
         payload["watch_decisions"] = decisions
@@ -1120,6 +1128,35 @@ def retry_candidate(jid: str, cid: str):
     _throttle("candidate:" + ctx.uid(), 12, 600, "Wait before retrying another highlight.")
     if not candidates.retry(job, cid):
         raise HTTPException(409, "This highlight cannot be retried from retained media.")
+    return jobs.public(job)
+
+
+@app.post("/api/jobs/{jid}/clips/{cid}/retry")
+def retry_clip(jid: str, cid: str):
+    """Make a failed render again. A held clip is not a failed render, so this refuses it."""
+    job = _job_or_404(jid)
+    clip = next((c for c in job["clips"] if c["id"] == cid), None)
+    if not clip:
+        raise HTTPException(404, "No such clip")
+    if clip.get("status") != "error":
+        raise HTTPException(409, "This clip is not a failed render. Open it and review it by hand.")
+    _throttle("render:" + ctx.uid(), 20, 600, "That's a lot of re-makes in a short time. Wait a few minutes.")
+    try:
+        jobs.request_render(jid, cid, {})
+    except jobs.RenderQueueFull as e:
+        raise HTTPException(429, str(e))
+    except (ValueError, TypeError) as e:
+        raise HTTPException(400, str(e))
+    return jobs.public(job)
+
+
+@app.post("/api/jobs/{jid}/clips/{cid}/export-retry")
+def retry_clip_export(jid: str, cid: str):
+    """Queue a failed Buffer export again. The export saves a draft and does not publish."""
+    job = _job_or_404(jid)
+    _throttle("export:" + ctx.uid(), 12, 600, "Wait before retrying another export.")
+    if not watchlist.retry_export(job, cid):
+        raise HTTPException(409, "This export cannot be retried. A held clip stays in the editor until someone reviews it.")
     return jobs.public(job)
 
 

@@ -1,6 +1,6 @@
 # PeakCut-Bestandsaufnahme
 
-Stand: 2. Dezember 2026. Geprüft wurde `main` bei Commit `c660fd8` (*Gemischten Live-Ton im Gaming-Clip behalten*, 29. November 2026), danach die klarere Kodierung auf diesem Branch. Ein Gaming-Clip mit nur einer gemischten Spur behält diesen Live-Ton. Untertitel daraus gibt es, wenn ein gespeicherter Stimmabdruck des Kanals passt. Hat die Maschine Luft, wird der Clip mit Preset `faster` und zwei Lautheitsdurchgängen kodiert; sonst bleibt es bei `veryfast` und einem Durchgang. Der übrige Text beschreibt den Stand davor, soweit die folgenden Absätze ihn nicht nachziehen. Am 2. Dezember 2026 sind die offenen Punkte M2, M3 und M4 geschlossen; die Tabelle unten sagt, was jetzt gilt. Diese Datei beschreibt keinen laufenden Produktionsserver: es wurde keine Verbindung zu Hetzner aufgebaut, kein echtes Secret benutzt und nichts veröffentlicht.
+Stand: 2. Dezember 2026. Geprüft wurde `main` bei Commit `c660fd8` (*Gemischten Live-Ton im Gaming-Clip behalten*, 29. November 2026), danach die klarere Kodierung auf diesem Branch. Ein Gaming-Clip mit nur einer gemischten Spur behält diesen Live-Ton. Untertitel daraus gibt es, wenn ein gespeicherter Stimmabdruck des Kanals passt. Hat die Maschine Luft, wird der Clip mit Preset `faster` und zwei Lautheitsdurchgängen kodiert; sonst bleibt es bei `veryfast` und einem Durchgang. Der übrige Text beschreibt den Stand davor, soweit die folgenden Absätze ihn nicht nachziehen. Am 2. Dezember 2026 sind die offenen Punkte M2, M3 und M4 geschlossen. Am 3. Dezember 2026 kommt die Liste „Wartet auf dich“ dazu; die Tabelle unten sagt, was jetzt gilt. Diese Datei beschreibt keinen laufenden Produktionsserver: es wurde keine Verbindung zu Hetzner aufgebaut, kein echtes Secret benutzt und nichts veröffentlicht.
 
 Die jüngeren Betriebshandbücher in diesem Repo sind Deutsch (`HETZNER.md`, `docs/OPERATIONS.md`). README, `GAMING.md` und `DEPLOY.md` sind Englisch. Diese Bestandsaufnahme ist deshalb Deutsch.
 
@@ -113,6 +113,8 @@ Was nicht von allein läuft:
 - Ohne KI bleiben semantische Titel und die Bildfreigabe aus. Lautstärke allein reicht für den Entwurf nicht.
 - Ein KI-Kontingent (HTTP 429) hält den Ausschnitt bis zu 30 Stunden für einen neuen Versuch. Es erzeugt keine zusätzliche Kapazität.
 
+Die Liste **Wartet auf dich** im Dashboard sammelt, was eine Person entscheiden oder anstoßen muss: einen automatischen Clip, den die Unterhaltungs- oder Medienprüfung im Editor hält, einen zurückgehaltenen Buffer-Entwurf, einen Buffer-Entwurf zur Prüfung, einen fehlgeschlagenen Render oder Export, einen Aufnahme-Fehlercode, eine 429-Wartezeit und eine Platte nahe der Reserve. Grund und Sprung zum Clip oder Job stehen in derselben Zeile. **Retry** gibt es nur für einen fehlgeschlagenen Render, einen fehlgeschlagenen Buffer-Export und einen fehlgeschlagenen Highlight-Schritt mit noch vorhandenem Material. Freigeben oder Verwerfen eines gehaltenen Clips bleibt ein Schritt im Editor. Die Liste legt keinen Post an und keinen Buffer-Entwurf an, solange die Prüfung nicht besteht. Der Zähler steht in der Navigation und, auf dem Telefon, am Menü. Die Seite fragt nicht öfter: `/api/status` und `/api/sync` liefern Liste und Zahl mit, und eine unveränderte Sync-Antwort bleibt nur das Token.
+
 ### Server-Effizienz
 
 Bewusst knapp für 4 GB: eine Modellkopie, ein Thread, ein Encoder-Thread, zwei Aufnahmen, eine Render-Spur, keine Container-Swap-Datei, Logs 10 MB × 3. `OPENBLAS_NUM_THREADS` und `OMP_NUM_THREADS` sind 1. Eine zweite Aufnahme ist Stream-Kopie und liegt in der Messung bei etwa 1 % eines Kerns und 53 MiB. Der Render bleibt der schwere Teil und läuft allein.
@@ -125,7 +127,7 @@ Die letzten Messungen in `HETZNER.md` und `docs/OPERATIONS.md` stammen aus einem
 
 Umgebung dieser Prüfung: Python 3.12.3, ffmpeg 6.1.1, Abhängigkeiten aus `requirements.txt`. `python -m compileall -q studio tests` endete mit Code 0. Es gibt kein Ruff, Flake8, Mypy oder Coverage-Setup. Eine Abdeckungszahl existiert deshalb nicht.
 
-`python tests/run.py` endete auf `503c5f6` mit Code 0, 698 bestandene Prüfungen in 28 Gruppen. Der Runner zählt Zeilen, die mit `PASS` beginnen. Übersprungene Prüfungen kennt er nicht; im Protokoll stand keine. Pull Request #11: 737 bestanden, 29 Gruppen. Mit den ruhigen Bildfenstern: 765, 30 Gruppen. Mit Aufbewahrung und zwei Plätzen: 788, 30 Gruppen. Mit den Trigger-Wörtern: 835, 31 Gruppen. Mit dem behaltenen Live-Mix: 846, 32 Gruppen. Mit der Stimme gegen Spieldialog: 862, 33 Gruppen. Mit der klareren Kodierung: 878, 34 Gruppen. Dieser Branch, Python 3.12.3 und ffmpeg 6.1.1: 913 bestanden, 0 fehlgeschlagen, 34 Gruppen. Neu gegenüber 878 sind die Prüfungen zu M2–M4: Buffer-Links 45 statt 33, die Sicherheitsgruppe 44 statt 21. Die übrigen Zähler sind dieselben.
+`python tests/run.py` endete auf `503c5f6` mit Code 0, 698 bestandene Prüfungen in 28 Gruppen. Der Runner zählt Zeilen, die mit `PASS` beginnen. Übersprungene Prüfungen kennt er nicht; im Protokoll stand keine. Pull Request #11: 737 bestanden, 29 Gruppen. Mit den ruhigen Bildfenstern: 765, 30 Gruppen. Mit Aufbewahrung und zwei Plätzen: 788, 30 Gruppen. Mit den Trigger-Wörtern: 835, 31 Gruppen. Mit dem behaltenen Live-Mix: 846, 32 Gruppen. Mit der Stimme gegen Spieldialog: 862, 33 Gruppen. Mit der klareren Kodierung: 878, 34 Gruppen. Mit M2–M4: 913, 34 Gruppen. Dieser Stand, Python 3.12.3 und ffmpeg 6.1.1, nach den Twitch-Fehlercodes, der Unterhaltungsbewertung und der Liste „Wartet auf dich“: 977 bestanden, 0 fehlgeschlagen, 37 Gruppen. Die Trigger-Gruppe steht bei 44, weil die Unterhaltungsbewertung ältere Fälle angepasst hat. Neu in der Tabelle sind die Wiederverbindung, die Unterhaltungspunkte und die Warteliste.
 
 | Gruppe | Bestanden |
 |---|---:|
@@ -145,11 +147,14 @@ Umgebung dieser Prüfung: Python 3.12.3, ffmpeg 6.1.1, Abhängigkeiten aus `requ
 | gaming clip quality and speaker attribution | 21 |
 | mixed gaming audio kept, captions withheld | 9 |
 | streamer voice against game dialogue | 16 |
-| spoken triggers on a gaming stream | 47 |
+| spoken triggers on a gaming stream | 44 |
 | full gameplay TikTok layout and rendering | 25 |
 | clearer encode when the processor has room | 16 |
 | 24x7 quotas, capture and recovery | 31 |
+| Twitch capture reconnect and retained timeline | 19 |
 | quiet gaming scenes | 28 |
+| entertainment scoring, recovery and clip ratings | 20 |
+| the waiting list | 28 |
 | Hetzner scheduling, resource limits, retention and drafts | 54 |
 | the new-version notice | 42 |
 | a jump in loudness or chat | 17 |
@@ -163,11 +168,11 @@ Umgebung dieser Prüfung: Python 3.12.3, ffmpeg 6.1.1, Abhängigkeiten aus `requ
 | the storage folder: full drive, open, move | 20 |
 | security: visitor address, email addresses, Google sign-in, prompts | 44 |
 | long logs, the machine monitor, failed recordings, admin day totals | 9 |
-| **Summe** | **913 bestanden, 0 fehlgeschlagen, 0 übersprungen** |
+| **Summe** | **977 bestanden, 0 fehlgeschlagen, 0 übersprungen** |
 
 Die Gruppe „fresh installs“ hat das Sprachmodell einmal in den Wegwerf-Datenordner geladen und der Runner hat den Ordner danach gelöscht. Buffer, Discord, KI und Plattformen bleiben in der Suite simuliert. Medien sind synthetisch (ffmpeg-Testbilder), keine fremden Streams.
 
-Browser-Skripte aus `.github/workflows/tests.yml`, gegen lokales HTML mit gemockten Antworten, ohne Twitch, Buffer oder andere externe Dienste: `tests/test_twitch_player.cjs`, `tests/test_layout_editor.cjs`, `tests/test_watchlist_mobile.cjs` und `tests/test_post_queue_mobile.cjs`. Die beiden letzten laufen in Chromium und WebKit. Auf dem Telefon bleibt die Watchlist eine Karte mit einer Spalte. Die Post-Warteschlange und jede andere `table.stack` wird darunter wieder zur Karte, ohne seitlichen Überlauf zwischen 320 und 430 Pixeln.
+Browser-Skripte aus `.github/workflows/tests.yml`, gegen lokales HTML mit gemockten Antworten, ohne Twitch, Buffer oder andere externe Dienste: `tests/test_twitch_player.cjs`, `tests/test_layout_editor.cjs`, `tests/test_waiting_list.cjs`, `tests/test_watchlist_mobile.cjs` und `tests/test_post_queue_mobile.cjs`. Watchlist und Post-Warteschlange laufen in Chromium und WebKit. Auf dem Telefon bleibt die Watchlist eine Karte mit einer Spalte und 44-Pixel-Zielen. Die Post-Warteschlange und jede andere `table.stack` wird darunter wieder zur Karte, ohne seitlichen Überlauf zwischen 320 und 430 Pixeln. Das Wartelisten-Skript prüft die Telefonbreite, die 44-px-Ziele, den Zähler und dass Retry nur den fehlgeschlagenen Render trifft.
 
 Nebenbei im Protokoll, ohne Fehlschlag: eine Starlette-Warnung, dass `httpx` mit `TestClient` veraltet ist, und eine ncurses-Meldung von ffmpeg, weil die Suite in dieser Umgebung unter tmux lief. Die Discord-Zeile „ran out of attempts“ kommt aus dem Test, der erschöpfte Zustellversuche prüft (`studio/discord_clips.py`).
 
@@ -177,7 +182,7 @@ Nicht Teil von `tests/run.py`: `tests/benchmark_small.py --quality` lief auf zwe
 
 ## GitHub, Pull Requests, CI
 
-Workflow: `.github/workflows/tests.yml`, „PeakCut tests“, aktiv seit 19. November 2026. Jobs: Suite (Python 3.12, ffmpeg, `compileall`, `tests/run.py`) und Browser (Playwright 1.56.1, die Node-Skripte, Watchlist und Post-Warteschlange zusätzlich in WebKit). Ubuntu 24.04.
+Workflow: `.github/workflows/tests.yml`, „PeakCut tests“, aktiv seit 19. November 2026. Jobs: Suite (Python 3.12, ffmpeg, `compileall`, `tests/run.py`) und Browser (Playwright 1.56.1, die Node-Skripte einschließlich „Wartet auf dich“, Watchlist und Post-Warteschlange zusätzlich in WebKit). Ubuntu 24.04.
 
 | Lauf | Ergebnis | Worauf |
 |---|---|---|

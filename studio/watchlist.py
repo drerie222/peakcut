@@ -353,6 +353,17 @@ def _export(job, clip, state):
     jobs.save(job)
 
 
+def retry_export(job, cid) -> bool:
+    """Queue one failed Buffer export again. This only asks for a draft, and a held clip is left alone."""
+    clip = next((c for c in job.get("clips", []) if c["id"] == cid), None)
+    state = clip.get("watch_export") if clip else None
+    if not clip or clip.get("status") != "done" or not isinstance(state, dict) or state.get("state") != "failed":
+        return False
+    state.update(state="queued", due=time.time(), attempts=0, error="")
+    jobs.save(job)
+    return True
+
+
 def export_round():
     """Recover queued draft exports after a restart and leave ambiguous mutations with Buffer's reservation."""
     now = time.time()
