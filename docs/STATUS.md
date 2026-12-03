@@ -30,7 +30,7 @@ Die Gaming-, Hetzner-, Buffer- und Discord-Arbeit liegt in den Fork-Commits ab d
 | Behauptung | Urteil | Woran das hängt |
 |---|---|---|
 | Läuft auf einem Hetzner-Server mit Ubuntu | Teilweise | Deploy-Profil ist da: `Dockerfile`, `docker-compose.yml`, `deploy/docker-compose.hetzner.yml`, `deploy/Caddyfile`, `HETZNER.md`, `docs/OPERATIONS.md`. Zielprofil: Ubuntu, 2 Shared vCPU, 4 GB RAM, 80 GB SSD, PostgreSQL 16, Caddy, Anmeldung an, Registrierung aus, nur Buffer-Entwürfe. Ob dieser Server gerade läuft, ist aus dem Repo nicht erkennbar und wurde hier nicht geprüft. `HETZNER.md` und `docs/OPERATIONS.md` sagen selbst, dass ein 24-Stunden-Lauf auf der echten Hardware und der öffentliche TLS-Handshake mit der eigenen Domain offen sind. |
-| Web-Dashboard | Funktioniert | `web/index.html` ist die angemeldete App, ohne Build-Schritt. Routen und der Request-Gate sitzen in `studio/server.py`. Mit `PEAKCUT_ACCOUNTS=0` (Code-Standard) öffnet das Dashboard ohne Login, aber nur wenn der Server an `127.0.0.1`, `::1` oder `localhost` bindet. Eine andere Adresse bricht den Start ab (`M3`). Docker und das Hetzner-Profil setzen Anmeldung an. |
+| Web-Dashboard | Funktioniert | `web/index.html` ist die angemeldete App, ohne Build-Schritt. Routen und der Request-Gate sitzen in `studio/server.py`. Mit `PEAKCUT_ACCOUNTS=0` (Code-Standard) öffnet das Dashboard ohne Login, aber nur wenn der Server an `127.0.0.1`, `::1` oder `localhost` bindet. Eine andere Adresse bricht den Start ab (`M3`). Docker und das Hetzner-Profil setzen Anmeldung an. Unter 640 Pixeln werden Tabellen mit der Klasse `stack` als Karten gezeigt. Die Watchlist nutzt eine Spalte, die Post-Warteschlange zwei. Siehe `docs/MOBILE_WATCHLIST.md`. |
 | Automatische Stream-Überwachung | Funktioniert, mit Lücken | `studio/live.py` `watch_loop` etwa alle 120 Sekunden, `studio/watchlist.py` `poll`, `studio/profiles.py` `live_shared` für YouTube, Twitch und Kick über öffentliche Seiten und yt-dlp. Neue Abfragen mindestens 2 Sekunden auseinander. Chat nur bei Twitch. |
 | Streamer-Watchlist | Funktioniert | `studio/watchlist.py` `PRESET`: 30 feste Kanäle, Priorität A/B/C, Layout Full Gameplay, 25–90 Sekunden. Import über **Watchlist → Import 30 streamers** (`web/index.html`). Neue Einträge starten aus. Auswahl in `studio/selection.py`. |
 | Automatische Aufnahme und Verarbeitung | Funktioniert, zwei Plätze | `studio/live.py` `Session`: ffmpeg kopiert den Stream in rollende `.ts`-Segmente, PCM nur für die Analyse. Schnitte über `studio/jobs.py` und `studio/render.py`. Kleines Profil und Hetzner: zwei Aufnahmen, ein Render-Worker, ein Job-Worker (`PEAKCUT_LOW_RESOURCE` ist im Code standardmäßig `1`). |
@@ -167,7 +167,7 @@ Umgebung dieser Prüfung: Python 3.12.3, ffmpeg 6.1.1, Abhängigkeiten aus `requ
 
 Die Gruppe „fresh installs“ hat das Sprachmodell einmal in den Wegwerf-Datenordner geladen und der Runner hat den Ordner danach gelöscht. Buffer, Discord, KI und Plattformen bleiben in der Suite simuliert. Medien sind synthetisch (ffmpeg-Testbilder), keine fremden Streams.
 
-Zwei Browser-Skripte aus `.github/workflows/tests.yml`, gegen lokales HTML mit gemocktem API und System-Chrome, ohne Twitch-Kontakt: `tests/test_twitch_player.cjs` und `tests/test_layout_editor.cjs`, beide Exit-Code 0.
+Browser-Skripte aus `.github/workflows/tests.yml`, gegen lokales HTML mit gemockten Antworten, ohne Twitch, Buffer oder andere externe Dienste: `tests/test_twitch_player.cjs`, `tests/test_layout_editor.cjs`, `tests/test_watchlist_mobile.cjs` und `tests/test_post_queue_mobile.cjs`. Die beiden letzten laufen in Chromium und WebKit. Auf dem Telefon bleibt die Watchlist eine Karte mit einer Spalte. Die Post-Warteschlange und jede andere `table.stack` wird darunter wieder zur Karte, ohne seitlichen Überlauf zwischen 320 und 430 Pixeln.
 
 Nebenbei im Protokoll, ohne Fehlschlag: eine Starlette-Warnung, dass `httpx` mit `TestClient` veraltet ist, und eine ncurses-Meldung von ffmpeg, weil die Suite in dieser Umgebung unter tmux lief. Die Discord-Zeile „ran out of attempts“ kommt aus dem Test, der erschöpfte Zustellversuche prüft (`studio/discord_clips.py`).
 
@@ -177,7 +177,7 @@ Nicht Teil von `tests/run.py`: `tests/benchmark_small.py --quality` lief auf zwe
 
 ## GitHub, Pull Requests, CI
 
-Workflow: `.github/workflows/tests.yml`, „PeakCut tests“, aktiv seit 19. November 2026. Jobs: Suite (Python 3.12, ffmpeg, `compileall`, `tests/run.py`) und Browser (Playwright 1.56.1, die zwei Node-Skripte). Ubuntu 24.04.
+Workflow: `.github/workflows/tests.yml`, „PeakCut tests“, aktiv seit 19. November 2026. Jobs: Suite (Python 3.12, ffmpeg, `compileall`, `tests/run.py`) und Browser (Playwright 1.56.1, die Node-Skripte, Watchlist und Post-Warteschlange zusätzlich in WebKit). Ubuntu 24.04.
 
 | Lauf | Ergebnis | Worauf |
 |---|---|---|

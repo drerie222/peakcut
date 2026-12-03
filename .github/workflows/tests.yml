@@ -40,3 +40,5 @@ jobs:
       - run: node tests/test_layout_editor.cjs
       - run: node tests/test_watchlist_mobile.cjs
       - run: PEAKCUT_BROWSER=webkit node tests/test_watchlist_mobile.cjs
+      - run: node tests/test_post_queue_mobile.cjs
+      - run: PEAKCUT_BROWSER=webkit node tests/test_post_queue_mobile.cjs

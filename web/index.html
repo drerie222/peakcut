@@ -804,6 +804,16 @@ dialog[open]{animation:fadein .16s ease}
   .utabs{display:flex}.utabs .tabbtn{flex:1;justify-content:center;padding:0 8px}
   .card{padding:16px}.card-head{flex-wrap:wrap;gap:10px}.card-head .btn{width:100%;justify-content:center}
   .scroll table:not(.stack){min-width:560px}
+  /* Every stacked table becomes cards on a phone. The two columns share the width, so a long name cannot squeeze the other one away. The watchlist rules further down keep a single column. */
+  table.stack,table.stack tbody{display:block;width:100%;min-width:0}
+  table.stack tr:first-child{display:none}
+  table.stack tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start;gap:6px 12px;padding:12px 0;border-top:1px solid var(--line)}
+  table.stack td{display:flex;flex-direction:column;gap:2px;min-width:0;padding:0;border:0;font-size:13px;text-align:left!important;
+    overflow-wrap:anywhere;word-break:normal}
+  table.stack td::before{content:attr(data-l);font-size:11px;color:var(--faint)}
+  table.stack td.c-main{grid-column:1/-1;order:-1;font-weight:600;color:var(--brand-ink)}
+  table.stack td.c-main::before,table.stack td.c-act::before,table.stack td:empty{display:none}
+  table.stack td.c-act{grid-column:1/-1}
   #watch-rows .watch-list{border:0;background:transparent;padding:0;overflow:visible}
   #watch-rows table.stack,#watch-rows table.stack tbody{display:block;width:100%;min-width:0}
   #watch-rows table.stack thead{display:none}
@@ -812,7 +822,8 @@ dialog[open]{animation:fadein .16s ease}
   #watch-rows table.stack td{display:flex;flex-direction:column;gap:2px;min-width:0;padding:0;border:0;
     font-size:13px;text-align:left;overflow-wrap:anywhere;word-break:normal}
   #watch-rows table.stack td::before{content:attr(data-l);font-size:11px;color:var(--faint)}
-  #watch-rows table.stack td.c-main{font-weight:600;color:var(--brand-ink)}
+  #watch-rows table.stack td.c-main{grid-column:auto;order:0;font-weight:600;color:var(--brand-ink)}
+  #watch-rows table.stack td.c-act{grid-column:auto}
   #watch-rows .c-main .lnk{align-self:flex-start;text-align:left;min-height:44px;white-space:normal}
   #watch-rows table.stack td.c-main::before,#watch-rows table.stack td.c-act::before{display:none}
   #watch-rows .c-act .row{flex-wrap:wrap}
