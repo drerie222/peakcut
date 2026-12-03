@@ -1,6 +1,6 @@
 # PeakCut-Roadmap
 
-Stand: 2. Dezember 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster, Aufbewahrung, die Plattenbremse, zwei Aufnahmeplätze, das Schließen von Pull Request #2, die lokalen Trigger-Wörter, der behaltene Live-Mix, Sprecher-Untertitel nur bei passendem Stimmabdruck, die klarere Kodierung, wenn die CPU Luft hat, und die drei offenen Punkte M2–M4 vor dem ersten Deploy.
+Stand: 3. Dezember 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster, Aufbewahrung, die Plattenbremse, zwei Aufnahmeplätze, das Schließen von Pull Request #2, die lokalen Trigger-Wörter, der behaltene Live-Mix, Sprecher-Untertitel nur bei passendem Stimmabdruck, die klarere Kodierung, wenn die CPU Luft hat, die drei offenen Punkte M2–M4 vor dem ersten Deploy, und das Kartenlayout der Post-Warteschlange auf dem Telefon.
 
 Jede Zeile ist eine Aufgabe zum Abhaken. Aufwand meint den Umfang der Änderung, keine Kalenderdauer.
 
@@ -70,6 +70,11 @@ Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen ec
   - Aufwand: mittel
   - Kosten: keine
   - Server: nein für die Messung. Der neue Standard gilt dort erst nach dem Deploy, und der braucht Freigabe
+
+- [x] **Telefon-Layout der übrigen Stapel-Tabellen wiederherstellen.** Erledigt auf diesem Branch, nach der Watchlist in Pull Request #19. Die Handy-Regeln für `table.stack` galten nur noch für `#watch-rows`. Die Post-Warteschlange auf der Startseite wurde dadurch wieder eine enge Tabelle: bei 320 Pixeln war die Clip-Spalte 41 Pixel breit und die Zeile über 1.000 Pixel hoch, Abbrechen lag außerhalb des Bildschirms. Unter 640 Pixeln ist jede `table.stack` wieder eine Karte mit zwei flexiblen Spalten und dem Titel über die ganze Breite, ohne seitlichen Überlauf von 320 bis 430 Pixeln. Die Watchlist behält ihre eine Spalte, den Umbruch und die 44-Pixel-Ziele. Geprüft mit lokalem HTML und einer gemockten Übersicht, in Chromium und WebKit. Ein echtes iPhone bleibt eine eigene Abnahme.
+  - Aufwand: klein
+  - Kosten: keine
+  - Server: nein
 
 - [ ] **Review-Schlange im Dashboard enger an den Betrieb legen.** Kandidaten, Ablehnungsgrund, 429-Wartezeit und Buffer-Status gibt es schon (`docs/OPERATIONS.md`). Als Nächstes eine einzige Liste „wartet auf dich“: zurückgehaltene Entwürfe, fehlgeschlagene Schritte mit **Retry**, volle Platte. Weiter kein Autopost.
   - Aufwand: mittel (`web/index.html`, vorhandene API)
