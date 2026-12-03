@@ -35,6 +35,8 @@ jobs:
         with:
           node-version: '22'
       - run: npm install --no-save playwright@1.56.1
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps chromium webkit
       - run: node tests/test_twitch_player.cjs
       - run: node tests/test_layout_editor.cjs
+      - run: node tests/test_watchlist_mobile.cjs
+      - run: PEAKCUT_BROWSER=webkit node tests/test_watchlist_mobile.cjs

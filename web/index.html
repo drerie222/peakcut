@@ -804,14 +804,19 @@ dialog[open]{animation:fadein .16s ease}
   .utabs{display:flex}.utabs .tabbtn{flex:1;justify-content:center;padding:0 8px}
   .card{padding:16px}.card-head{flex-wrap:wrap;gap:10px}.card-head .btn{width:100%;justify-content:center}
   .scroll table:not(.stack){min-width:560px}
-  table.stack,table.stack tbody{display:block}
-  table.stack tr:first-child{display:none}
-  table.stack tr{display:grid;grid-template-columns:1fr auto;gap:6px 12px;padding:12px 0;border-top:1px solid var(--line)}
-  table.stack td{display:flex;flex-direction:column;gap:2px;padding:0;border:0;font-size:13px;text-align:left!important}
-  table.stack td::before{content:attr(data-l);font-size:11px;color:var(--faint)}
-  table.stack td.c-main{grid-column:1/-1;order:-1;font-weight:600;color:var(--brand-ink)}
-  table.stack td.c-main::before,table.stack td.c-act::before,table.stack td:empty{display:none}
-  table.stack td.c-act{grid-column:1/-1}
+  #watch-rows .watch-list{border:0;background:transparent;padding:0;overflow:visible}
+  #watch-rows table.stack,#watch-rows table.stack tbody{display:block;width:100%;min-width:0}
+  #watch-rows table.stack thead{display:none}
+  #watch-rows table.stack tbody tr{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;
+    margin-bottom:10px;padding:14px 16px;border:1px solid var(--line);border-radius:var(--r);background:var(--bg)}
+  #watch-rows table.stack td{display:flex;flex-direction:column;gap:2px;min-width:0;padding:0;border:0;
+    font-size:13px;text-align:left;overflow-wrap:anywhere;word-break:normal}
+  #watch-rows table.stack td::before{content:attr(data-l);font-size:11px;color:var(--faint)}
+  #watch-rows table.stack td.c-main{font-weight:600;color:var(--brand-ink)}
+  #watch-rows .c-main .lnk{align-self:flex-start;text-align:left;min-height:44px;white-space:normal}
+  #watch-rows table.stack td.c-main::before,#watch-rows table.stack td.c-act::before{display:none}
+  #watch-rows .c-act .row{flex-wrap:wrap}
+  #watch-rows summary{min-height:28px;cursor:pointer}
   .lc-acts{flex-wrap:wrap}.stream{padding:8px;gap:10px}
   #watch-settings .btn, #watch-rows .btn { min-height:44px; }
   .set-sec h2{font-size:16px}
@@ -2292,14 +2297,13 @@ function drawWatchlist() {
       ${S.status.buffer_drafts ? '<div><button class="btn" data-act="buffer-check-channel">Check Buffer connection</button></div>' : ""}
       ${settings.buffer && !S.status.buffer_drafts ? '<p class="help">Set up Buffer on the server before exports can run.</p>' : ""}
       </div>` : ""}</div>`);
-  put($("#watch-rows"), rows.length ? `<div class="card scroll"><table class="stack">
-    <tr><th>Streamer</th><th>Stream</th><th>Highlights and clips</th><th></th></tr>
+  put($("#watch-rows"), rows.length ? `<div class="card scroll watch-list"><table class="stack">
+    <thead><tr><th scope="col">Streamer</th><th scope="col">Stream</th><th scope="col">Highlights and clips</th><th scope="col">Actions</th></tr></thead><tbody>
     ${rows.map(c => {
       const s = c.watch_status || {}, js = byCreator.get(c.id) || [], clips = js.flatMap(j => j.clips || []);
       const lastError = c.auto_watch && s.error || clips.find(k => k.error || k.watch_export?.error)?.error
         || clips.find(k => k.watch_export?.error)?.watch_export.error || js.find(j => j.error)?.error;
-      const active = c.live_job ? "Recording" : !c.auto_watch ? "Disabled"
-        : ({live:"Live",offline:"Offline",unknown:"Check delayed"})[s.state] || "Awaiting check";
+      const active = c.live_job ? "Recording" : ({live:"Live",offline:"Offline",unknown:"Check delayed"})[s.state] || "Awaiting check";
       const done = clips.filter(k => k.status === "done").length;
       const processing = clips.filter(k => ["queued","rendering"].includes(k.status)).length;
       const drafts = clips.filter(k => k.watch_export?.state === "draft" && k.buffer_remote_status !== "sent").length;
@@ -2313,7 +2317,7 @@ function drawWatchlist() {
       const recent = moments.slice(0, 6);
       return `<tr><td class="c-main" data-l="Streamer"><button class="lnk" data-act="go" data-v="c:${esc(c.id)}">${esc(c.name)}</button>
         <span class="sub">Priority ${esc(c.watchlist.priority)}</span></td>
-        <td data-l="Stream"><span>${esc(active)} · ${esc(s.platform || Object.keys(c.channels)[0] || "No channel")}</span>
+        <td data-l="Stream"><span>${esc(active)} · ${esc(s.platform || Object.keys(c.channels)[0] || "No channel")} · ${c.auto_watch ? "Enabled" : "Disabled"}</span>
         ${c.auto_watch && s.title ? `<span class="sub">${esc(s.title)}</span>` : ""}
         ${c.auto_watch && s.category ? `<span class="sub">${esc(s.category)}</span>` : ""}
         ${c.auto_watch && s.viewers != null ? `<span class="sub">${Number(s.viewers).toLocaleString()} watching</span>` : ""}
@@ -2337,7 +2341,7 @@ function drawWatchlist() {
         <td class="c-act"><div class="row"><button class="btn sm" data-act="watch-toggle" data-c="${esc(c.id)}"
           aria-label="${c.auto_watch ? "Disable" : "Enable"} ${esc(c.name)}">${c.auto_watch ? "Disable" : "Enable"}</button>
           <button class="btn sm" data-act="go" data-v="c:${esc(c.id)}" data-tab="setup" aria-label="Edit ${esc(c.name)}">Edit</button></div></td></tr>`;
-    }).join("")}</table></div>` : "");
+    }).join("")}</tbody></table></div>` : "");
 }
 
 function render() {
