@@ -3,6 +3,7 @@
 Nothing here opens a socket or downloads a stream. The pages and frames are synthetic fixtures,
 and a refusal only leaves a short fault code. Message text and display names are not kept.
 """
+# Every case below uses a synthetic page or frame. None of them calls a live service.
 import json
 import math
 import os
