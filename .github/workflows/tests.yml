@@ -37,6 +37,7 @@ jobs:
       - run: npm install --no-save playwright@1.56.1
       - run: npx playwright install --with-deps chromium webkit
       - run: node tests/test_twitch_player.cjs
+      - run: node tests/test_chat_status.cjs
       - run: node tests/test_layout_editor.cjs
       - run: node tests/test_waiting_list.cjs
       - run: node tests/test_watchlist_mobile.cjs
