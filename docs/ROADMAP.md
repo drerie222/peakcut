@@ -1,6 +1,6 @@
 # PeakCut-Roadmap
 
-Stand: 3. Dezember 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster, Aufbewahrung, die Plattenbremse, zwei Aufnahmeplätze, das Schließen von Pull Request #2, die lokalen Trigger-Wörter, der behaltene Live-Mix, Sprecher-Untertitel nur bei passendem Stimmabdruck, die klarere Kodierung, wenn die CPU Luft hat, die drei offenen Punkte M2–M4 vor dem ersten Deploy, das Kartenlayout der Post-Warteschlange auf dem Telefon, und die Liste „Wartet auf dich“.
+Stand: 5. Dezember 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster, Aufbewahrung, die Plattenbremse, zwei Aufnahmeplätze, das Schließen von Pull Request #2, die lokalen Trigger-Wörter, der behaltene Live-Mix, Sprecher-Untertitel nur bei passendem Stimmabdruck, die klarere Kodierung, wenn die CPU Luft hat, die drei offenen Punkte M2–M4 vor dem ersten Deploy, das Kartenlayout der Post-Warteschlange auf dem Telefon, die Liste „Wartet auf dich“, und der synthetische Gesamtweg vom Stream bis zum Entwurf.
 
 Jede Zeile ist eine Aufgabe zum Abhaken. Aufwand meint den Umfang der Änderung, keine Kalenderdauer.
 
@@ -110,7 +110,12 @@ Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen ec
 
 ## Abnahme, bevor der nächste Stand auf den Server geht
 
-- [ ] **Ein erlaubter Kurztest, wie `docs/OPERATIONS.md` ihn beschreibt.** Ein Kanal, geschlossener Browser, Auflösung und Bitrate, zwei getrennte Ereignisse, ein Buffer-Entwurf und die Kontrolle, dass kein zweiter Entwurf entsteht, Discord nur in den vorgesehenen Kanal. CPU, RAM und freie SSD daneben notieren. Kein zweiter Kanal, bis dieser eine Durchlauf sitzt.
+- [x] **Geschlossener Weg vom synthetischen Stream bis zum Entwurf.** Erledigt auf diesem Branch. `tests/test_live_pipeline.py` schickt 150 Sekunden lokal erzeugtes Bild, Facecam und Ton durch die echte Pipeline: Lautstärkesprung, danach ein Chat-Burst, Auswahl, 1080×1920-Render, eingebrannte Untertitel von der Mikrofonspur, ein Buffer-Entwurf pro Ereignis, kein zweiter Entwurf beim erneuten Export, Discord nur gegen eine Attrappe, Aufbewahrung. Nichts wird veröffentlicht, kein KI-Key und kein echtes Konto wird benutzt. Sechs Läufe: etwa 29,5 s Wandzeit, 34 s CPU, 435 MiB RAM, 274 MiB Platte. `python tests/probelauf.py` ist derselbe Weg und druckt diese Spitzen. Ein Fehler ist dabei behoben: endete der Stream zwischen Erkennung und Abschluss, fiel ein schon gemeldeter Sprung weg. Der Abschluss wartet jetzt auf diesen Sprung. Der Kurztest auf einem echten Stream bleibt der nächste Punkt.
+  - Aufwand: mittel
+  - Kosten: keine
+  - Server: nein
+
+- [ ] **Ein erlaubter Kurztest, wie `docs/OPERATIONS.md` ihn beschreibt.** Ein Kanal, geschlossener Browser, Auflösung und Bitrate, zwei getrennte Ereignisse, ein Buffer-Entwurf und die Kontrolle, dass kein zweiter Entwurf entsteht, Discord nur in den vorgesehenen Kanal. CPU, RAM und freie SSD daneben notieren. Kein zweiter Kanal, bis dieser eine Durchlauf sitzt. Vorher kann `python tests/probelauf.py` denselben Weg mit synthetischen Medien auf der eigenen Maschine üben.
   - Aufwand: mittel, Betrieb
   - Kosten: der vorhandene KI-Key und der vorhandene Buffer-Kanal, wenn der Entwurf gewollt ist
   - Server: ja. Nur nach Freigabe, mit Backup davor

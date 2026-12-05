@@ -1285,12 +1285,15 @@ class Session:
             except Exception as e:  # noqa: BLE001
                 self.job["ai"]["last_error"] = str(e)[-200:]
             # Leaving here must not happen while an AI check is still running: it may still be adding a
-            # clip, and cleanup() deletes the buffer that clip is cut from. That is true after a stop as
-            # well as at the end of a stream, so both wait for it. Stopping is still instant on the page:
+            # clip, and cleanup() deletes the buffer that clip is cut from. A jump or a "clip that" that
+            # has been noticed but not turned into a candidate yet has to finish too. The stream can end
+            # in the gap between that check and this one, and leaving immediately would drop the moment.
+            # A stop does not keep a jump that had not been sent. Stopping is still instant on the page:
             # stop() has already written the status.
             if ((self.user_stopped and not self.manual and not self.ai_busy and not self.quiet_busy)
                     or (self.ended and not busy and not self.ai_busy and not self.quiet_busy
-                        and len(self.pending) < SR * 2 and not self.manual)):
+                        and len(self.pending) < SR * 2 and not self.manual
+                        and not self.spike and not self.said)):
                 break
             if not busy:
                 time.sleep(2)
