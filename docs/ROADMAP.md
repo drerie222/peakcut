@@ -1,6 +1,6 @@
 # PeakCut-Roadmap
 
-Stand: 3. Dezember 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster, Aufbewahrung, die Plattenbremse, zwei Aufnahmeplätze, das Schließen von Pull Request #2, die lokalen Trigger-Wörter, der behaltene Live-Mix, Sprecher-Untertitel nur bei passendem Stimmabdruck, die klarere Kodierung, wenn die CPU Luft hat, die drei offenen Punkte M2–M4 vor dem ersten Deploy, das Kartenlayout der Post-Warteschlange auf dem Telefon, und die Liste „Wartet auf dich“.
+Stand: 4. Dezember 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster, Aufbewahrung, die Plattenbremse, zwei Aufnahmeplätze, das Schließen von Pull Request #2, die lokalen Trigger-Wörter, der behaltene Live-Mix, Sprecher-Untertitel nur bei passendem Stimmabdruck, die klarere Kodierung, wenn die CPU Luft hat, die drei offenen Punkte M2–M4 vor dem ersten Deploy, das Kartenlayout der Post-Warteschlange auf dem Telefon, die Liste „Wartet auf dich“, und der öffentliche Live-Chat von YouTube und Kick.
 
 Jede Zeile ist eine Aufgabe zum Abhaken. Aufwand meint den Umfang der Änderung, keine Kalenderdauer.
 
@@ -83,10 +83,10 @@ Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen ec
 
 ## Größer, erst nach den kurzen Schritten
 
-- [ ] **Chat jenseits von Twitch.** YouTube und Kick liefern heute nur Bild und Lautstärke, plus die gedeckelten ruhigen Bildfenster bei erkanntem Spiel. Ein Chat-Signal dort wäre der größte Zuwachs nach diesen Fenstern und der Zuschauerzahl. Twitch-Helix oder ein YouTube-Live-Chat braucht eine Entwickler-Anmeldung beim jeweiligen Anbieter, Kick oft eine instabile inoffizielle Quelle. Nichts davon in diesem Schritt anlegen.
-  - Aufwand: groß
-  - Kosten: in der Regel keine Nutzungsgebühr, aber ein Entwicklerkonto und laufende Pflege, wenn die inoffizielle Quelle kippt
-  - Server: nein bis zum Ausrollen
+- [x] **Chat jenseits von Twitch.** Erledigt auf diesem Branch, ohne Entwicklerkonto. YouTube- und Kick-Aufnahmen lesen den öffentlichen Live-Chat, den die jeweilige Watch-Seite schon benutzt, und zählen ihn wie Twitch: Personen, wenn eine Id lesbar ist, sonst Nachrichten. Dieselbe Sprung-Schwelle (`auto_jump_pct`) gilt. Kein Nachrichtentext und kein Anzeigename werden behalten. YouTube ist die Continuation der Live-Chat-Seite (`get_live_chat`), Kick seit Oktober 2026 das Gast-Websocket über Centrifugo (`web.kick.com`), nicht mehr der alte Pusher-Schlüssel. `PEAKCUT_YOUTUBE_CHAT` und `PEAKCUT_KICK_CHAT` stehen standardmäßig an; `0` schaltet die jeweilige Quelle aus. Ein Timeout, eine Sperre, ein unbekanntes Format oder fehlender Chat wird ein kurzer Code (`youtube_timeout`, `kick_http_403`, `youtube_format`, `kick_missing` und dieselbe Art Namen). Danach wird gewartet, die Pause wächst bis auf wenige Minuten, und die Aufnahme bleibt bei Lautstärke und den ruhigen Bildfenstern. Eine Verbindung pro Aufnahme, begrenzter Speicher, kein Browser. Offen bleibt: beide Quellen sind inoffiziell und können sich ändern oder sperren; ein echter Live-Nachweis an einem erlaubten Stream gehört zur Abnahme weiter unten und ist hier nicht gelaufen. Die Tests benutzen nur nachgebaute Antworten. Ob das Lesen der Seitenquelle gegen die Nutzungsbedingungen von YouTube oder Kick steht, ist eine Betriebsfrage: es ist dieselbe öffentliche Seite, aber kein dokumentierter API-Vertrag und kein Opt-in des Kanals.
+  - Aufwand: mittel (ein neues Signal, Tests daneben)
+  - Kosten: keine. Kein Entwicklerkonto, kein Bezahldienst
+  - Server: nein. Wirkt dort erst nach dem Deploy, und der braucht Freigabe
 
 - [ ] **Bildprüfung öfter, innerhalb des vorhandenen Kontingents.** Die ruhigen Fenster sind der erste Schritt und bleiben bei 6 Aufrufen pro Streamstunde, solange niemand den Wert höher setzt. Danach erst entscheiden, ob mehr JPEG-Streifen pro Stunde den Key rechtfertigen. Kein zweites Vision-Abo parallel aufmachen. Spielzustand (Killfeed, Minimap, Mission) ist ein eigenes Modell und hier kein nächster Schritt.
   - Aufwand: groß
