@@ -2,6 +2,8 @@
 
 Stand: 2. Dezember 2026. Geprüft wurde `main` bei Commit `c660fd8` (*Gemischten Live-Ton im Gaming-Clip behalten*, 29. November 2026), danach die klarere Kodierung auf diesem Branch. Ein Gaming-Clip mit nur einer gemischten Spur behält diesen Live-Ton. Untertitel daraus gibt es, wenn ein gespeicherter Stimmabdruck des Kanals passt. Hat die Maschine Luft, wird der Clip mit Preset `faster` und zwei Lautheitsdurchgängen kodiert; sonst bleibt es bei `veryfast` und einem Durchgang. Der übrige Text beschreibt den Stand davor, soweit die folgenden Absätze ihn nicht nachziehen. Am 2. Dezember 2026 sind die offenen Punkte M2, M3 und M4 geschlossen. Am 3. Dezember 2026 kommt die Liste „Wartet auf dich“ dazu; die Tabelle unten sagt, was jetzt gilt. Diese Datei beschreibt keinen laufenden Produktionsserver: es wurde keine Verbindung zu Hetzner aufgebaut, kein echtes Secret benutzt und nichts veröffentlicht.
 
+Am 7. Dezember 2026 kommt die Startprüfung dazu: `python -m studio.doctor`. Sie läuft lokal und im Container, ändert nichts und ruft keinen Dienst auf. Fehlende oder zu alte ffmpeg-Fassungen, zu wenig freie Platte gegenüber Budget und Reserve, ein Studio ohne Anmeldung auf einer offenen Adresse, fehlendes `PEAKCUT_DRAFT_ONLY`, widersprüchliche Proxy-Werte, Schlüssel nur auf Form, unschreibbare Datenordner und Aufbewahrungswerte außerhalb der Grenzen werden als OK, WARNUNG oder FEHLER genannt. Ein FEHLER endet mit Exit-Code 1. Dieselben Fehler und Warnungen stehen kompakt unter **Wartet auf dich**. Die Update-Prüfung folgt in einem Worktree jetzt der `gitdir`-Datei und dem gemeinsamen Git-Ordner (`commondir`); vorher blieb die laufende Version dort leer.
+
 Die jüngeren Betriebshandbücher in diesem Repo sind Deutsch (`HETZNER.md`, `docs/OPERATIONS.md`). README, `GAMING.md` und `DEPLOY.md` sind Englisch. Diese Bestandsaufnahme ist deshalb Deutsch.
 
 ## Kurzfazit
@@ -127,7 +129,7 @@ Die letzten Messungen in `HETZNER.md` und `docs/OPERATIONS.md` stammen aus einem
 
 Umgebung dieser Prüfung: Python 3.12.3, ffmpeg 6.1.1, Abhängigkeiten aus `requirements.txt`. `python -m compileall -q studio tests` endete mit Code 0. Es gibt kein Ruff, Flake8, Mypy oder Coverage-Setup. Eine Abdeckungszahl existiert deshalb nicht.
 
-`python tests/run.py` endete auf `503c5f6` mit Code 0, 698 bestandene Prüfungen in 28 Gruppen. Der Runner zählt Zeilen, die mit `PASS` beginnen. Übersprungene Prüfungen kennt er nicht; im Protokoll stand keine. Pull Request #11: 737 bestanden, 29 Gruppen. Mit den ruhigen Bildfenstern: 765, 30 Gruppen. Mit Aufbewahrung und zwei Plätzen: 788, 30 Gruppen. Mit den Trigger-Wörtern: 835, 31 Gruppen. Mit dem behaltenen Live-Mix: 846, 32 Gruppen. Mit der Stimme gegen Spieldialog: 862, 33 Gruppen. Mit der klareren Kodierung: 878, 34 Gruppen. Mit M2–M4: 913, 34 Gruppen. Dieser Stand, Python 3.12.3 und ffmpeg 6.1.1, nach den Twitch-Fehlercodes, der Unterhaltungsbewertung und der Liste „Wartet auf dich“: 977 bestanden, 0 fehlgeschlagen, 37 Gruppen. Die Trigger-Gruppe steht bei 44, weil die Unterhaltungsbewertung ältere Fälle angepasst hat. Neu in der Tabelle sind die Wiederverbindung, die Unterhaltungspunkte und die Warteliste.
+`python tests/run.py` endete auf `503c5f6` mit Code 0, 698 bestandene Prüfungen in 28 Gruppen. Der Runner zählt Zeilen, die mit `PASS` beginnen. Übersprungene Prüfungen kennt er nicht; im Protokoll stand keine. Pull Request #11: 737 bestanden, 29 Gruppen. Mit den ruhigen Bildfenstern: 765, 30 Gruppen. Mit Aufbewahrung und zwei Plätzen: 788, 30 Gruppen. Mit den Trigger-Wörtern: 835, 31 Gruppen. Mit dem behaltenen Live-Mix: 846, 32 Gruppen. Mit der Stimme gegen Spieldialog: 862, 33 Gruppen. Mit der klareren Kodierung: 878, 34 Gruppen. Mit M2–M4: 913, 34 Gruppen. Dieser Stand, Python 3.12.3 und ffmpeg 6.1.1, nach den Twitch-Fehlercodes, der Unterhaltungsbewertung und der Liste „Wartet auf dich“: 977 bestanden, 0 fehlgeschlagen, 37 Gruppen. Mit der Startprüfung und der Worktree-Version, am 7. Dezember 2026, Python 3.12.3 und ffmpeg 6.1.1: 1049 bestanden, 0 fehlgeschlagen, 38 Gruppen. Die Trigger-Gruppe steht bei 44, weil die Unterhaltungsbewertung ältere Fälle angepasst hat. Neu in der Tabelle sind die Wiederverbindung, die Unterhaltungspunkte, die Warteliste und die Startprüfung.
 
 | Gruppe | Bestanden |
 |---|---:|
@@ -154,9 +156,10 @@ Umgebung dieser Prüfung: Python 3.12.3, ffmpeg 6.1.1, Abhängigkeiten aus `requ
 | Twitch capture reconnect and retained timeline | 19 |
 | quiet gaming scenes | 28 |
 | entertainment scoring, recovery and clip ratings | 20 |
-| the waiting list | 28 |
+| the waiting list | 29 |
 | Hetzner scheduling, resource limits, retention and drafts | 54 |
-| the new-version notice | 42 |
+| the install check | 67 |
+| the new-version notice | 46 |
 | a jump in loudness or chat | 17 |
 | no limits by default | 9 |
 | captions never overlap, stuck clips, sentence endings | 20 |
@@ -168,7 +171,7 @@ Umgebung dieser Prüfung: Python 3.12.3, ffmpeg 6.1.1, Abhängigkeiten aus `requ
 | the storage folder: full drive, open, move | 20 |
 | security: visitor address, email addresses, Google sign-in, prompts | 44 |
 | long logs, the machine monitor, failed recordings, admin day totals | 9 |
-| **Summe** | **977 bestanden, 0 fehlgeschlagen, 0 übersprungen** |
+| **Summe** | **1049 bestanden, 0 fehlgeschlagen, 0 übersprungen** |
 
 Die Gruppe „fresh installs“ hat das Sprachmodell einmal in den Wegwerf-Datenordner geladen und der Runner hat den Ordner danach gelöscht. Buffer, Discord, KI und Plattformen bleiben in der Suite simuliert. Medien sind synthetisch (ffmpeg-Testbilder), keine fremden Streams.
 

@@ -18,6 +18,7 @@ import os
 import re
 import threading
 import time
+from pathlib import Path
 
 import httpx
 
@@ -44,26 +45,73 @@ _started = False
 
 
 def current() -> str:
-    """The commit this folder is on now, or "" when it was not installed with git (a downloaded zip, for example)."""
-    g = config.ROOT / ".git"
+    """The commit this folder is on now, or "" when it was not installed with git (a downloaded zip, for example).
+
+    A worktree keeps a file named .git whose first line is "gitdir: <path>". The path is relative to that
+    file. The commit itself often lives in the common git directory the worktree names in "commondir", not
+    next to the worktree's own HEAD."""
     try:
-        if g.is_file():                      # a worktree or submodule: .git points somewhere else
-            g = (config.ROOT / g.read_text(encoding="utf-8").split(":", 1)[1].strip()).resolve()
-        head = (g / "HEAD").read_text(encoding="utf-8").strip()
-        if not head.startswith("ref:"):
-            return head if re.fullmatch(r"[0-9a-f]{40}", head) else ""
-        ref = head.split(":", 1)[1].strip()
-        f = g / ref
-        if f.is_file():
-            return f.read_text(encoding="utf-8").strip()
-        packed = g / "packed-refs"
-        if packed.is_file():
-            for line in packed.read_text(encoding="utf-8").splitlines():
-                parts = line.split()
-                if len(parts) == 2 and parts[1] == ref:
-                    return parts[0]
+        return _commit(config.ROOT)
     except (OSError, IndexError):
-        pass
+        return ""
+
+
+def _commit(root) -> str:
+    g = Path(root) / ".git"
+    if g.is_file():
+        g = _gitdir(g)
+    head = (g / "HEAD").read_text(encoding="utf-8").strip()
+    if not head.startswith("ref:"):
+        return head if re.fullmatch(r"[0-9a-f]{40}", head) else ""
+    return _resolve_ref(g, head.split(":", 1)[1].strip())
+
+
+def _gitdir(git_file):
+    """The real git directory a worktree's .git file points at."""
+    line = git_file.read_text(encoding="utf-8").splitlines()[0].strip()
+    if not line.lower().startswith("gitdir:"):
+        raise OSError("not a gitdir pointer")
+    raw = line[len("gitdir:"):].strip()
+    path = Path(raw)
+    if not path.is_absolute():
+        path = git_file.parent / path
+    return path.resolve()
+
+
+def _resolve_ref(git_dir, ref: str) -> str:
+    """The commit for one ref, here or in the common directory a worktree points at."""
+    seen = set()
+    current = git_dir
+    while current not in seen:
+        seen.add(current)
+        found = _ref_here(current, ref)
+        if found:
+            return found
+        common = current / "commondir"
+        if not common.is_file():
+            return ""
+        raw = common.read_text(encoding="utf-8").strip()
+        nxt = Path(raw)
+        if not nxt.is_absolute():
+            nxt = current / raw
+        current = nxt.resolve()
+    return ""
+
+
+def _ref_here(git_dir, ref: str) -> str:
+    loose = git_dir / ref
+    if loose.is_file():
+        text = loose.read_text(encoding="utf-8").strip()
+        if re.fullmatch(r"[0-9a-f]{40}", text):
+            return text
+    packed = git_dir / "packed-refs"
+    if packed.is_file():
+        for line in packed.read_text(encoding="utf-8").splitlines():
+            if not line or line.startswith("#") or line.startswith("^"):
+                continue
+            parts = line.split()
+            if len(parts) == 2 and parts[1] == ref and re.fullmatch(r"[0-9a-f]{40}", parts[0]):
+                return parts[0]
     return ""
 
 

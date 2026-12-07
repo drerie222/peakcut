@@ -73,6 +73,7 @@ def main() -> int:
                 ("entertainment scoring, recovery and clip ratings", ["tests/test_entertainment_quality.py"]),
                 ("the waiting list", ["tests/test_waiting.py"]),
                 ("Hetzner scheduling, resource limits, retention and drafts", ["tests/test_hetzner.py"]),
+                ("the install check", ["tests/test_doctor.py"]),
                 ("the new-version notice", ["tests/test_updates.py"]),
                 ("a jump in loudness or chat", ["tests/test_spikes.py"]),
                 ("no limits by default", ["tests/test_limits.py"]),
