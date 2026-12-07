@@ -329,6 +329,11 @@ ENTERTAINMENT_SPEECH_SECONDS = min(60, max(0, int(env("PEAKCUT_ENTERTAINMENT_SPE
 # speech model already on this machine. The words are thrown away afterwards, so game audio never becomes
 # subtitles or a quote. 0 turns that listening off and drops the audio the way it did before.
 GAMING_TRIGGERS = env("PEAKCUT_GAMING_TRIGGERS", "1") != "0"
+# Public live chat on YouTube and Kick, counted like Twitch chat. No key and no login: the feed is the one
+# the watch page already uses. 0 turns that platform off, and a failure leaves loudness and the quiet
+# picture windows working. On by default because a failure only costs a short wait, not the recording.
+YOUTUBE_CHAT = env("PEAKCUT_YOUTUBE_CHAT", "1") != "0"
+KICK_CHAT = env("PEAKCUT_KICK_CHAT", "1") != "0"
 # On a finished gaming clip, try to caption the streamer's voice in the mixed track.
 # 0 leaves that track without captions. The clip still plays the mix either way.
 VOICE = env("PEAKCUT_VOICE", "1") != "0"

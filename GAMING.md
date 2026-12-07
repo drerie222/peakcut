@@ -65,6 +65,22 @@ use people instead of messages:
 If the names cannot be read, the old behaviour is kept — messages are counted
 as messages.
 
+YouTube and Kick have no anonymous IRC. For those live recordings PeakCut reads
+the public chat the watch page already uses: YouTube's live-chat continuation,
+and Kick's guest websocket (the Centrifugo feed Kick's own site asks for). No
+developer account, no API key, no login. A person is counted by id when the
+feed gives one, so one account repeating an emote is still not a crowd. The
+words and the display names are not kept.
+
+Both feeds are unofficial and can change or refuse the connection. A timeout,
+a refusal, or a page that no longer matches is a short fault code
+(`youtube_timeout`, `kick_http_403`, `youtube_format`, and the same kinds of
+name for the other cases). PeakCut waits, then tries again, and the wait grows
+up to a few minutes so a refusal is not hammered. Until chat answers, the
+recording keeps using loudness and the quiet picture windows, exactly as it
+did when those feeds were not read. `PEAKCUT_YOUTUBE_CHAT=0` or
+`PEAKCUT_KICK_CHAT=0` turns that platform's reader off. The default is on.
+
 ## 3. The facecam is found, and the game fills the screen
 
 A gaming stream is a 16:9 game with a small webcam picture in one corner. PeakCut's
@@ -223,8 +239,9 @@ saved voice print for that channel, and only for stretches long enough to tell t
 The live mix stays the soundtrack. Buffer drafts require a
 quality check on the finished video. [Before-and-after examples and setup](docs/CLIP_QUALITY.md)
 
-Live access depends on each platform's public endpoints and yt-dlp support. Chat reactions are currently available
-on Twitch. Gameplay recordings can also send a quiet stretch to the same vision model: a local check skips a
+Live access depends on each platform's public endpoints and yt-dlp support. Chat reactions are read on Twitch,
+and on YouTube and Kick from the public watch-page feed described above. If that feed fails, loudness is still
+used. Gameplay recordings can also send a quiet stretch to the same vision model: a local check skips a
 still picture, and a moving one is reviewed at most six times an hour by default (`PEAKCUT_QUIET_REVIEWS_PER_HOUR`).
 Sampled frames can still miss short action between those windows. The preset
 keeps the requested YouTube platform for TGG, whose own YouTube channel is `@TGG_`.

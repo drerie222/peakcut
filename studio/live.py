@@ -1,6 +1,7 @@
 """Live sessions: record a stream into a rolling buffer, transcribe as it goes, let the AI pick clips."""
 import collections
 import json
+import logging
 import math
 import re
 import socket
@@ -12,7 +13,9 @@ from pathlib import Path
 
 import numpy as np
 
-from . import alerts, auth, brain, config, creators, ctx, entertainment, facecam, games, jobs, load, media, render, speaker, transcribe, usage
+from . import alerts, auth, brain, chatfeed, config, creators, ctx, entertainment, facecam, games, jobs, load, media, render, speaker, transcribe, usage
+
+log = logging.getLogger("peakcut.chat")
 
 # ":username!user@host PRIVMSG #channel :the message"
 _NICK = re.compile(r"(?m)^:([A-Za-z0-9_]{2,25})!")
@@ -198,6 +201,8 @@ class Session:
         self.chat_kept = 0                   # the second this was last pruned at
         self.chat_total = 0
         self.chat_on = False
+        self.chat_fault = ""      # short code when YouTube or Kick chat could not be read; empty when it is fine
+        self._chat_fails = 0
         self.last_check = 0.0
         self.words_at_check = 0
         self.checks = 0
@@ -419,9 +424,7 @@ class Session:
         SESSIONS[self.job["id"]] = self
         threading.Thread(target=ctx.bind(self._ingest), daemon=True).start()
         threading.Thread(target=ctx.bind(self._analyze), daemon=True).start()
-        m = re.match(r"^https?://(?:www\.)?twitch\.tv/([A-Za-z0-9_]+)", self.job["source"]["url"])
-        if m:
-            threading.Thread(target=ctx.bind(self._chat), args=(m.group(1).lower(),), daemon=True).start()
+        self._start_chat()
 
     def stop(self, note="Stopped by you"):
         """Instant for the user: the card and the creator show as stopped straight away. Clips already being made
@@ -666,7 +669,89 @@ class Session:
             except (ValueError, RuntimeError, OSError):
                 self.job["recording_quality"] = {"unavailable": True}
 
-    # ---------------------------------------------------------------- chat (Twitch only)
+    # ---------------------------------------------------------------- chat
+    def _note_chat(self, person):
+        """Count one message, and the person when they can be told apart. The words are not kept."""
+        who = chatfeed.person_key(person)
+        with self.lock:
+            second = int(self.samples / SR)
+            self.chat[second] += 1
+            self.chat_total += 1
+            if who:
+                # how many different people, not how many messages: a wave of the same emote is not a crowd
+                self.chat_users.setdefault(second, set()).add(who)
+            if second - self.chat_kept >= 60:
+                self.chat_kept = _trim_names(self.chat_users, second, self.chat_kept)
+                old = second - CHAT_KEEP
+                for t in [t for t in self.chat if t < old]:
+                    del self.chat[t]
+
+    def _start_chat(self):
+        """One reader for this recording. Twitch uses IRC. YouTube and Kick use the public page feed."""
+        url = self.job["source"]["url"]
+        twitch = re.match(r"^https?://(?:www\.)?twitch\.tv/([A-Za-z0-9_]+)", url)
+        if twitch:
+            threading.Thread(target=ctx.bind(self._chat), args=(twitch.group(1).lower(),), daemon=True).start()
+            return
+        if re.match(r"^https?://(?:[\w.-]+\.)?(?:youtube\.com|youtu\.be)(?:/|$)", url):
+            if config.YOUTUBE_CHAT:
+                threading.Thread(target=ctx.bind(self._platform_chat), args=("youtube",), daemon=True).start()
+            return
+        if chatfeed.kick_slug(url):
+            if config.KICK_CHAT:
+                threading.Thread(target=ctx.bind(self._platform_chat), args=("kick",), daemon=True).start()
+
+    def _platform_chat(self, kind):
+        try:
+            if kind == "youtube":
+                chatfeed.run_youtube(self.job["source"]["url"], self)
+            else:
+                chatfeed.run_kick(self.job["source"]["url"], self)
+        except Exception:  # noqa: BLE001 - chat must never stop the recording
+            self.chat_fail(kind + "_format")
+
+    def chat_stopped(self):
+        return self.stop_flag.is_set() or self.ended
+
+    def chat_note(self, person):
+        self._note_chat(person)
+
+    def chat_wait(self, seconds):
+        self.stop_flag.wait(seconds)
+
+    def chat_ready(self):
+        """The feed answered. A burst from here on is counted like a Twitch burst."""
+        had = self.chat_fault
+        was_on = self.chat_on
+        self._chat_fails = 0
+        self.chat_on = True
+        self.chat_fault = ""
+        if had:
+            log.warning("Live chat is being read again")
+            self._chat_log("Chat is being read again.")
+        elif not was_on:
+            self._chat_log("Chat is being read.")
+
+    def chat_fail(self, code):
+        """Remember a short fault code, then wait. The same code is not written to the log on every retry."""
+        if not re.fullmatch(r"[a-z0-9_]{3,40}", code or ""):
+            code = "format"
+        self.chat_on = False
+        self._chat_fails = min(self._chat_fails + 1, 8)
+        if self.chat_fault != code:
+            self.chat_fault = code
+            log.warning("Live chat paused (%s)", code)
+            self._chat_log(f"Chat paused ({code}). Loudness is still being watched.")
+        if self.stop_flag.is_set() or self.ended:
+            return
+        self.stop_flag.wait(chatfeed.wait_seconds(self._chat_fails, code))
+
+    def _chat_log(self, message):
+        try:
+            creators.log(self.job.get("creator"), message)
+        except Exception:  # noqa: BLE001
+            pass
+
     def _chat(self, channel):
         while not self.stop_flag.is_set() and not self.ended:
             try:
@@ -688,16 +773,8 @@ class Session:
                         if line.startswith(b"PING"):
                             s.sendall(b"PONG :tmi.twitch.tv\r\n")
                         elif b" PRIVMSG #" in line:
-                            with self.lock:
-                                second = int(self.samples / SR)
-                                self.chat[second] += 1
-                                self.chat_total += 1
-                                # how many different people, not how many messages: a wave of the same
-                                # emotes is not a crowd getting excited
-                                who = _NICK.findall(line.decode("utf-8", "replace"))
-                                if who:
-                                    self.chat_users.setdefault(second, set()).add(who[0].lower())
-                                    self.chat_kept = _trim_names(self.chat_users, second, self.chat_kept)
+                            who = _NICK.findall(line.decode("utf-8", "replace"))
+                            self._note_chat(who[0].lower() if who else "")
                 s.close()
             except Exception:  # noqa: BLE001
                 pass
@@ -1214,6 +1291,7 @@ class Session:
                 live={"elapsed": round(elapsed), "buffer_sec": round(self.segments[-1][2] - self.segments[0][1]) if self.segments else 0,
                       "lines": [l["text"] for l in lines], "level": [round(x) for x in self.db[-60:]],
                       "chat": [self.chat.get(t, 0) for t in range(max(0, sec - 60), sec)] if self.chat_on or self.chat_total else None,
+                      "chat_fault": self.chat_fault or None,
                       "checks": self.checks, "skipped": self.skipped, "tokens": self.tokens, "words": len(self.words),
                       "rejected": self.rejected, "verdicts": list(reversed(self.verdicts)),
                       "every_min": int(self.settings.get("ai_every_min", 3)) or 3,
