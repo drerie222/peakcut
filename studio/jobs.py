@@ -36,6 +36,46 @@ class _FairQueue:
             return True
         return self.running < config.JOB_WORKERS and time.time() - self.last_start > 6 and not load.busy()
 
+    def _waiting_vod(self, item) -> bool:
+        """A published video that should keep waiting while a live stream needs the machine."""
+        if not item or item[0] != "job":
+            return False
+        job = _jobs.get(item[1])
+        if not job or not job.get("watch_vod"):
+            return False
+        from . import vod
+        return not vod.may_run()
+
+    def _admit(self) -> bool:
+        """True when the user at the front has a video that may start.
+
+        Published videos wait behind an ordinary video from the same person, and they
+        wait entirely while a live recording needs the processor or the disk. The
+        lines are only rearranged while this lock is held."""
+        seen = 0
+        limit = len(self.turn)
+        while self.turn and seen < limit:
+            user = self.turn[0]
+            line = self.lines.get(user)
+            if not line:
+                self.turn.popleft()
+                continue
+            held = collections.deque()
+            while line and self._waiting_vod(line[0]):
+                held.append(line.popleft())
+            if line:
+                line.extend(held)
+                return True
+            self.lines[user] = held
+            for item in held:
+                job = _jobs.get(item[1])
+                if job and job.get("stage") != _VOD_WAIT:
+                    job["stage"] = _VOD_WAIT
+                    ctx.bump(job.get("user"))
+            self.turn.rotate(-1)
+            seen += 1
+        return False
+
     def done(self):
         with self.cv:
             self.running = max(0, self.running - 1)
@@ -60,10 +100,19 @@ class _FairQueue:
                     self.epoch += 1
                     return self.quick.popleft()
                 if not quick_only and self.turn:
-                    if self._room():
+                    if not self._room():
+                        if not self.held:
+                            self.held = True
+                            self.epoch += 1
+                    elif self._admit():
+                        if self.held:
+                            self.held = False
+                            self.epoch += 1
                         break
-                    if not self.held:
-                        self.held = True
+                    elif self.held:
+                        # Room on the machine, but the waiting videos are published ones
+                        # standing aside for a live stream. That is not a full queue.
+                        self.held = False
                         self.epoch += 1
                 elif self.held:
                     self.held = False
@@ -101,6 +150,7 @@ class _FairQueue:
             return out
 
 
+_VOD_WAIT = "Waiting while a live stream has the machine"
 _q = _FairQueue()
 _live_q: "queue.Queue" = queue.Queue(config.MAX_QUEUED_RENDERS)   # producers pause when live renders fall behind
 _jobs: dict = {}
@@ -295,7 +345,10 @@ def running_now() -> int:
     return _q.running
 
 
-def create(source: dict, options: dict, enqueue=True, creator=None, kind="video") -> dict:
+_JOB_EXTRA = {"watch_vod", "watch_channel", "watch_video", "title"}
+
+
+def create(source: dict, options: dict, enqueue=True, creator=None, kind="video", extra=None) -> dict:
     jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:10]
     c = creators.get(creator) if creator else None
     if c:
@@ -314,6 +367,9 @@ def create(source: dict, options: dict, enqueue=True, creator=None, kind="video"
            "title": source.get("name", ""), "uploader": "", "duration": 0, "clips": [], "error": None, "ai": {}}
     if c:
         job["game_mic_track"] = c.get("game_mic_track", 0)
+    for key, value in (extra or {}).items():
+        if key in _JOB_EXTRA and value:
+            job[key] = value
     d.mkdir(parents=True)
     with _lock:
         _jobs[jid] = job
@@ -572,7 +628,7 @@ def render_one(job, clip, words, *, verified_mic=False):
                     fn(job, clip)
                 except Exception:  # noqa: BLE001
                     traceback.print_exc()
-        elif job.get("watch_broadcast"):
+        elif job.get("watch_broadcast") or job.get("watch_vod"):
             from . import watchlist
             watchlist.on_clip_ready(job, clip)
     except Exception as e:  # noqa: BLE001
@@ -758,9 +814,30 @@ def _facecam(job, path=None) -> list | None:
     return job["facecam"]
 
 
+def _vod_wait(job, fetch=None) -> bool:
+    """Stop a published video so a live recording can use the machine. It is queued again."""
+    if not job.get("watch_vod"):
+        return False
+    from . import vod
+    if vod.may_run():
+        return False
+    job["resume"] = True
+    _set(job, status="queued", stage=_VOD_WAIT, error=None)
+    with _q.cv:
+        line = _q.lines.get(job["user"])
+        queued = line and any(item[0] == "job" and item[1] == job["id"] for item in line)
+    if not queued:
+        _q.put(("job", job["id"], None), user=job["user"])
+    if fetch is not None:
+        fetch.shutdown(wait=False, cancel_futures=True)
+    return True
+
+
 def _run_job(job):
     import math
     from concurrent.futures import ThreadPoolExecutor
+    if _vod_wait(job):
+        return
     d = Path(job["dir"])
     o = job["options"]
     src = job["source"]
@@ -788,6 +865,9 @@ def _run_job(job):
     fetch = ThreadPoolExecutor(1)
     video = None
     if src["type"] == "url":
+        # A live stream that started while this was waiting gets the machine before the download.
+        if _vod_wait(job, fetch):
+            return
         meta = media.info(src["url"])
         if meta["kind"] != "video":
             raise RuntimeError("That link is a channel or playlist, not a single video. Paste the link of one video.")
@@ -806,6 +886,8 @@ def _run_job(job):
         usage.set_context(job["creator"], meta["title"])
         span = (o["range_end"] or meta["duration"]) - (o["range_start"] or 0)
         pieces = span > LONG_VIDEO or meta["duration"] <= 0
+        if _vod_wait(job, fetch):
+            return
         if not pieces:  # shorter video: fetch all of it in the background while the audio is worked on
             video = fetch.submit(media.download, src["url"], d, int(o["quality"]))
         audio_file = media.download_audio(src["url"], d, lambda p: _set(job, progress=0.03 + 0.1 * p))
@@ -925,11 +1007,15 @@ def _run_job(job):
         if done_blocks < len(blocks):     # words past the last finished part are transcribed again
             cut = blocks[done_blocks][0] / 16000
             words = [w for w in words if w["s"] < cut]
+        if _vod_wait(job, fetch):
+            return
         for c in job["clips"]:            # clips found before the restart that were not finished yet
             if c.get("status") not in ("done", "error"):
                 c["status"] = "queued"
                 make_clip(c)
         save(job)
+    if _vod_wait(job, fetch):
+        return
     # The transcript of the next part is written while the AI is still reading this one (the AI is a wait on the
     # network, the transcript is work on this machine), so neither waits for the other.
     ahead = ThreadPoolExecutor(2, thread_name_prefix="ahead")
@@ -952,6 +1038,9 @@ def _run_job(job):
     for bi, (a, b) in enumerate(blocks):
         if bi < done_blocks:
             continue                      # transcribed and checked by the AI before the restart
+        if _vod_wait(job, fetch):
+            ahead.shutdown(wait=False)
+            return
         shift = a / 16000
         where = f" (minute {round((a - lo) / 16000 / 60)} of {round(span / 60)})" if len(blocks) > 1 else ""
         if not speech:
@@ -1026,6 +1115,9 @@ def _run_job(job):
         job["done_blocks"] = bi + 1       # a restart from here on carries on with the next part
         save(job)
         for c in block_clips:
+            if _vod_wait(job, fetch):
+                ahead.shutdown(wait=False)
+                return
             make_clip(c)
     if futures:
         _set(job, stage="Finishing the clips", progress=max(job["progress"], 0.92))
