@@ -64,6 +64,7 @@ def main() -> int:
                 ("saving TikTok drafts in Buffer", ["tests/test_buffer.py"]),
                 ("Discord clip notifications", ["tests/test_discord_clips.py"]),
                 ("gaming watchlist and draft workflow", ["tests/test_watchlist.py"]),
+                ("a live stream becomes one draft per moment", ["tests/test_live_pipeline.py"]),
                 ("newly published videos and past broadcasts", ["tests/test_vod.py"]),
                 ("gaming clip quality and speaker attribution", ["tests/test_clip_quality.py"]),
                 ("mixed gaming audio kept, captions withheld", ["tests/test_mixed_audio.py"]),
