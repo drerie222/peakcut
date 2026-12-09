@@ -329,6 +329,44 @@ ENTERTAINMENT_SPEECH_SECONDS = min(60, max(0, int(env("PEAKCUT_ENTERTAINMENT_SPE
 # speech model already on this machine. The words are thrown away afterwards, so game audio never becomes
 # subtitles or a quote. 0 turns that listening off and drops the audio the way it did before.
 GAMING_TRIGGERS = env("PEAKCUT_GAMING_TRIGGERS", "1") != "0"
+# Public live chat on YouTube and Kick, counted like Twitch chat. No key and no login: the feed is the one
+# the watch page already uses. 0 turns that platform off, and a failure leaves loudness and the quiet
+# picture windows working. On by default because a failure only costs a short wait, not the recording.
+YOUTUBE_CHAT = env("PEAKCUT_YOUTUBE_CHAT", "1") != "0"
+KICK_CHAT = env("PEAKCUT_KICK_CHAT", "1") != "0"
+# Newly published videos and past broadcasts of watchlist channels, not only live streams.
+# 0 turns that pass off. A live recording still comes first, and nothing is posted on its own.
+VOD_WATCH = env("PEAKCUT_VOD_WATCH", "1") != "0"
+# YouTube's public RSS feed needs no key. A handle becomes a channel id through the official
+# Data API when PEAKCUT_YOUTUBE_API_KEY is set, and otherwise by reading the public channel page
+# (the same kind of read as the live check, not a documented contract). 0 turns YouTube off.
+YOUTUBE_VOD = env("PEAKCUT_YOUTUBE_VOD", "1") != "0"
+# Helix is used when both a client id and a secret are set. Otherwise the same public web query
+# as the live check is used. That query is unofficial. 0 turns Twitch uploads and past broadcasts off.
+TWITCH_VOD = env("PEAKCUT_TWITCH_VOD", "1") != "0"
+# Kick's public channel video list, on the same host as the live check. Not a documented contract.
+# 0 turns Kick uploads and past broadcasts off.
+KICK_VOD = env("PEAKCUT_KICK_VOD", "1") != "0"
+
+
+def _vod_lookback():
+    try:
+        return max(1, min(20, int(env("PEAKCUT_VOD_LOOKBACK", "15") or "15")))
+    except ValueError:
+        return 15
+
+
+VOD_LOOKBACK = _vod_lookback()
+
+
+def youtube_api_key() -> str:
+    """Optional YouTube Data API key. Empty means the public page is read instead."""
+    return (env("PEAKCUT_YOUTUBE_API_KEY") or "").strip()
+
+
+def twitch_app() -> tuple:
+    """Optional Twitch application credentials for the official Helix API. Both or neither."""
+    return (env("PEAKCUT_TWITCH_CLIENT_ID") or "").strip(), (env("PEAKCUT_TWITCH_CLIENT_SECRET") or "").strip()
 # On a finished gaming clip, try to caption the streamer's voice in the mixed track.
 # 0 leaves that track without captions. The clip still plays the mix either way.
 VOICE = env("PEAKCUT_VOICE", "1") != "0"

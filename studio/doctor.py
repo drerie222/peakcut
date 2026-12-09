@@ -45,6 +45,8 @@ PROFILE = (
     ("PEAKCUT_CLIP_RETENTION_HOURS", "336", 'PEAKCUT_CLIP_RETENTION_HOURS: "${PEAKCUT_CLIP_RETENTION_HOURS:-336}"', False),
     ("PEAKCUT_CLIP_HOLD_HOURS", "720", 'PEAKCUT_CLIP_HOLD_HOURS: "${PEAKCUT_CLIP_HOLD_HOURS:-720}"', False),
     ("PEAKCUT_STORAGE_BUDGET_GB", "40", 'PEAKCUT_STORAGE_BUDGET_GB: "${PEAKCUT_STORAGE_BUDGET_GB:-40}"', False),
+    ("PEAKCUT_MAX_LIVE_HOURS", "6", 'PEAKCUT_MAX_LIVE_HOURS: "${PEAKCUT_MAX_LIVE_HOURS:-6}"', False),
+    ("PEAKCUT_MAX_VIDEO_HOURS", "2", 'PEAKCUT_MAX_VIDEO_HOURS: "${PEAKCUT_MAX_VIDEO_HOURS:-2}"', False),
 )
 _IMAGE = {
     "PEAKCUT_HOST": "0.0.0.0",
@@ -999,6 +1001,98 @@ def check_address(report, env, *, server, hetzner, container):
         report.ok("address", "Adresse", f"Die öffentliche Adresse ist https://{host}.")
 
 
+def _switch(env, name):
+    raw = env.get(name)
+    if raw is None or str(raw).strip() == "":
+        return None
+    return str(raw).strip()
+
+
+def _cap(report, env, name, *, server, high, profile):
+    """A length cap. 0 means no cap. A value that is not a number stops the server at import."""
+    raw = env.get(name)
+    if raw is None or str(raw).strip() == "":
+        if server:
+            report.warn("vod", "Videos",
+                        f"{name} ist nicht gesetzt. Der Start liest das als keine Grenze. Das Profil setzt {profile}.")
+        return 0.0
+    value = _num(raw)
+    if value is None:
+        report.error("vod", "Videos",
+                     f"{name} ist keine Zahl. Der Start bricht damit ab. Das Profil setzt {profile}, 0 heißt keine Grenze.")
+        return None
+    if value < 0:
+        report.error("vod", "Videos",
+                     f"{name} ist negativ. Der Start liest das als keine Grenze. Setze 0 oder eine Stundenzahl. Das Profil setzt {profile}.")
+        return None
+    if server and value == 0:
+        report.warn("vod", "Videos",
+                    f"{name} ist 0, es gibt keine Grenze. Das Profil setzt {profile}. Ein langes Video kann die Platte füllen.")
+    elif server and value > high:
+        report.warn("vod", "Videos",
+                    f"{name} ist {_hours(value)} Stunden. Das Profil setzt {profile}. Auf der kleinen Platte ist das lang.")
+    return value
+
+
+def check_vod(report, env, *, server):
+    """Bounds for new uploads and past broadcasts. Nothing is downloaded and no key is sent."""
+    mark = len(report.items)
+    video = _cap(report, env, "PEAKCUT_MAX_VIDEO_HOURS", server=server, high=6, profile="2")
+    live = _cap(report, env, "PEAKCUT_MAX_LIVE_HOURS", server=server, high=12, profile="6")
+    raw_look = _switch(env, "PEAKCUT_VOD_LOOKBACK")
+    look = 15
+    if raw_look is not None:
+        try:
+            look = int(raw_look)
+        except ValueError:
+            look = None
+            report.warn("vod", "Videos",
+                        "PEAKCUT_VOD_LOOKBACK ist keine ganze Zahl. Es gilt dann 15. Setze eine Zahl von 1 bis 20.")
+        else:
+            if look < 1 or look > 20:
+                report.warn("vod", "Videos",
+                            "PEAKCUT_VOD_LOOKBACK liegt außerhalb von 1 bis 20. Der Start setzt es auf diese Grenze. "
+                            "15 ist der übliche Rückblick.")
+                look = min(20, max(1, look))
+    for name, label in (("PEAKCUT_VOD_WATCH", "neue Videos und VODs"),
+                        ("PEAKCUT_YOUTUBE_VOD", "YouTube"),
+                        ("PEAKCUT_TWITCH_VOD", "Twitch"),
+                        ("PEAKCUT_KICK_VOD", "Kick")):
+        flag = _switch(env, name)
+        if flag is not None and flag not in {"0", "1"}:
+            report.warn("vod", "Videos",
+                        f"{name} ist weder 0 noch 1. Nur genau 0 schaltet {label} aus. Jeder andere Wert lässt den Gang an.")
+    client = (env.get("PEAKCUT_TWITCH_CLIENT_ID") or "").strip()
+    secret = (env.get("PEAKCUT_TWITCH_CLIENT_SECRET") or "").strip()
+    if bool(client) != bool(secret):
+        report.warn("vod", "Videos",
+                    "Helix braucht PEAKCUT_TWITCH_CLIENT_ID und PEAKCUT_TWITCH_CLIENT_SECRET zusammen. "
+                    "Eines davon fehlt, also bleibt die öffentliche Abfrage. Die Werte werden nicht angezeigt und nirgends hingeschickt.")
+    elif client and (_bad_secret(client, 8) or _bad_secret(secret, 8)):
+        report.warn("vod", "Videos",
+                    "Das Twitch-Anwendungspaar ist zu kurz, enthält ein Leerzeichen oder ist noch ein Platzhalter. "
+                    "Trag das echte Paar ein oder nimm beide Zeilen raus. Nichts wird gefragt.")
+    youtube = (env.get("PEAKCUT_YOUTUBE_API_KEY") or "").strip()
+    if youtube and _bad_secret(youtube, 16):
+        report.warn("vod", "Videos",
+                    "PEAKCUT_YOUTUBE_API_KEY ist zu kurz oder noch ein Platzhalter. Ohne brauchbaren Schlüssel liest PeakCut die öffentliche Kanalseite. "
+                    "Der Schlüssel wird nicht angezeigt und nicht geprüft.")
+    if not _quiet(report, mark):
+        return
+    watch = _switch(env, "PEAKCUT_VOD_WATCH")
+    if watch == "0":
+        state = "Neue Videos und VODs sind aus."
+    else:
+        state = "Neue Videos und VODs sind an."
+    if video and live:
+        caps = f" Videos höchstens {_hours(video)} Stunden, Live höchstens {_hours(live)}."
+    elif not server:
+        caps = " Keine Stundengrenze. Das Profil setzt 2 für Videos und 6 für Live."
+    else:
+        caps = ""
+    report.ok("vod", "Videos", f"{state} Rückblick {look}.{caps} Es wird nichts heruntergeladen.")
+
+
 def check_env_file(report, root, *, hetzner, container):
     path = Path(root) / ".env"
     if not path.exists():
@@ -1033,6 +1127,7 @@ def collect(env, *, root, hetzner=False, container=False, probe=False, disk=None
     assume = PROFILE_DISK_GB if hetzner and not container else None
     check_disk(report, env, path, usage, server=server, assume_gb=assume)
     check_retention(report, env, server=server)
+    check_vod(report, env, server=server)
     check_accounts(report, env, server=server)
     check_drafts(report, env, server=server)
     check_proxy(report, env, server=server)

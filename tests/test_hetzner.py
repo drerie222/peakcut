@@ -19,7 +19,7 @@ BASE = "https://peakcut.example.test"
 os.environ.update(PEAKCUT_DATA=work.name, DATABASE_URL="", PEAKCUT_ACCOUNTS="1", PEAKCUT_PUBLIC_URL=BASE,
                   PEAKCUT_LOW_RESOURCE="1", PEAKCUT_MAX_LIVE="1", PEAKCUT_DRAFT_ONLY="1",
                   PEAKCUT_ALLOW_SIGNUP="0", PEAKCUT_VERIFY_EMAIL="0", BUFFER_API_KEY="",
-                  BUFFER_TIKTOK_CHANNEL_ID="test-tiktok")
+                  BUFFER_TIKTOK_CHANNEL_ID="test-tiktok", PEAKCUT_VOD_WATCH="0")
 sys.path.insert(0, ".")
 
 from studio import auth, buffer, config, creators, ctx, db, discord_clips, jobs, live, load  # noqa: E402

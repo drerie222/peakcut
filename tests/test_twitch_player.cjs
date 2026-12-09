@@ -1,7 +1,12 @@
 /* Real browser layout against local HTML, with the Twitch iframe and API simulated. */
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const { spawnSync } = require("node:child_process");
 const { chromium, devices } = require("playwright");
+
+/* The live-card chat check rides along with this file, which the workflow already runs. */
+const chatStatus = spawnSync(process.execPath, ["tests/test_chat_status.cjs"], { stdio: "inherit" });
+if (chatStatus.status !== 0) process.exit(chatStatus.status == null ? 1 : chatStatus.status);
 
 const html = fs.readFileSync("web/index.html", "utf8");
 const site = "https://peakcut.example.test";

@@ -266,6 +266,34 @@ loose_text = loose_buf.getvalue()
 check("a world-readable .env is a warning and the key stays out of the report",
       loose_code == 0 and "chmod 600" in loose_text and "super-secret-env-value-123456" not in loose_text)
 
+letters_video = run(dict(server, PEAKCUT_DRAFT_ONLY="1", PEAKCUT_MAX_VIDEO_HOURS="nope", PEAKCUT_MAX_LIVE_HOURS="6"), container=True)
+check("a video-length cap that is not a number is an error",
+      level(letters_video, "vod") == "error" and "nope" not in text_of(letters_video) and doctor.failed(letters_video))
+negative_video = run(dict(server, PEAKCUT_DRAFT_ONLY="1", PEAKCUT_MAX_VIDEO_HOURS="-3", PEAKCUT_MAX_LIVE_HOURS="6"), container=True)
+check("a negative video-length cap is an error", level(negative_video, "vod") == "error")
+open_video = run(dict(server, PEAKCUT_DRAFT_ONLY="1", PEAKCUT_MAX_VIDEO_HOURS="0", PEAKCUT_MAX_LIVE_HOURS="6"), container=True)
+check("no video-length cap on a server is a warning", level(open_video, "vod") == "warn" and not any(item.code == "vod" and item.level == "error" for item in open_video))
+long_video = run(dict(server, PEAKCUT_DRAFT_ONLY="1", PEAKCUT_MAX_VIDEO_HOURS="48", PEAKCUT_MAX_LIVE_HOURS="6"), container=True)
+check("a video cap far above the profile is a warning", level(long_video, "vod") == "warn" and "2" in text_of(long_video))
+long_live = run(dict(server, PEAKCUT_DRAFT_ONLY="1", PEAKCUT_MAX_VIDEO_HOURS="2", PEAKCUT_MAX_LIVE_HOURS="30"), container=True)
+check("a live cap far above the profile is a warning", level(long_live, "vod") == "warn")
+far_look = run(local(PEAKCUT_VOD_LOOKBACK="99", PEAKCUT_MAX_VIDEO_HOURS="2", PEAKCUT_MAX_LIVE_HOURS="6"))
+check("a lookback outside 1 to 20 is a warning", level(far_look, "vod") == "warn" and not doctor.failed(far_look))
+bad_look = run(local(PEAKCUT_VOD_LOOKBACK="viel"))
+check("a lookback that is not a number is a warning and is not repeated",
+      level(bad_look, "vod") == "warn" and "viel" not in text_of(bad_look))
+false_switch = run(local(PEAKCUT_VOD_WATCH="false"))
+check("only 0 turns the VOD pass off", level(false_switch, "vod") == "warn" and "genau 0" in text_of(false_switch))
+half_twitch = run(local(PEAKCUT_TWITCH_CLIENT_ID="twitch-id-secret-should-stay", PEAKCUT_MAX_VIDEO_HOURS="2", PEAKCUT_MAX_LIVE_HOURS="6"))
+check("one Twitch application value is a warning and is not repeated",
+      level(half_twitch, "vod") == "warn" and "twitch-id-secret-should-stay" not in text_of(half_twitch))
+bad_youtube = run(local(PEAKCUT_YOUTUBE_API_KEY="change-me", PEAKCUT_MAX_VIDEO_HOURS="2", PEAKCUT_MAX_LIVE_HOURS="6"))
+check("a placeholder YouTube key is a warning and is not repeated",
+      level(bad_youtube, "vod") == "warn" and "change-me" not in text_of(bad_youtube))
+vod_ok = run(dict(server, PEAKCUT_DRAFT_ONLY="1", PEAKCUT_MAX_VIDEO_HOURS="2", PEAKCUT_MAX_LIVE_HOURS="6",
+                  PEAKCUT_VOD_LOOKBACK="15", PEAKCUT_VOD_WATCH="1"), container=True)
+check("the profile video bounds are in range", level(vod_ok, "vod") == "ok")
+
 rows = [item.public() for item in open_bind if item.level != "ok"]
 check("the dashboard shape has a hint and no secret field",
       rows and set(rows[0]) == {"level", "code", "title", "hint"} and "key" not in rows[0]["hint"].lower())

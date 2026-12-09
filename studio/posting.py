@@ -92,7 +92,7 @@ def enqueue(job, clip, account_ids, now=False) -> list:
 
 def on_clip_ready(job, clip):
     """Called once when a clip first finishes rendering."""
-    if job.get("watch_broadcast") or clip.get("gameplay_source"):
+    if job.get("watch_broadcast") or job.get("watch_vod") or clip.get("gameplay_source"):
         return  # gaming exports are reviewed as drafts in Buffer
     c = creators.get(job["creator"])
     if not c or not c["autopost"] or not c["accounts"]:

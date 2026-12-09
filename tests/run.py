@@ -29,6 +29,9 @@ def main() -> int:
            "GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": "", "GOOGLE_CLIENT_FILE": "", "PYTHONUNBUFFERED": "1",
            "PEAKCUT_AI_KEY": "", "PEAKCUT_AI_KEY_FILE": "", "PEAKCUT_AI_MODELS": "",
            "BUFFER_API_KEY": "",
+           # The throwaway server must not look up real channels. tests/test_vod.py turns this back on
+           # and feeds it fixtures.
+           "PEAKCUT_VOD_WATCH": "0",
            "PEAKCUT_QUALITY_SPARE": "0",
            "PEAKCUT_UPLOAD_PART_MB": "5", "PEAKCUT_MAX_UPLOAD_MB": "64"}
     log = data / "server.log"
@@ -61,6 +64,7 @@ def main() -> int:
                 ("saving TikTok drafts in Buffer", ["tests/test_buffer.py"]),
                 ("Discord clip notifications", ["tests/test_discord_clips.py"]),
                 ("gaming watchlist and draft workflow", ["tests/test_watchlist.py"]),
+                ("newly published videos and past broadcasts", ["tests/test_vod.py"]),
                 ("gaming clip quality and speaker attribution", ["tests/test_clip_quality.py"]),
                 ("mixed gaming audio kept, captions withheld", ["tests/test_mixed_audio.py"]),
                 ("streamer voice against game dialogue", ["tests/test_voice.py"]),
@@ -76,6 +80,7 @@ def main() -> int:
                 ("the install check", ["tests/test_doctor.py"]),
                 ("the new-version notice", ["tests/test_updates.py"]),
                 ("a jump in loudness or chat", ["tests/test_spikes.py"]),
+                ("live chat on YouTube and Kick", ["tests/test_chatfeed.py"]),
                 ("no limits by default", ["tests/test_limits.py"]),
                 ("captions never overlap, stuck clips, sentence endings", ["tests/test_stuck.py"]),
                 ("ad breaks and frozen screens", ["tests/test_static.py"]),
