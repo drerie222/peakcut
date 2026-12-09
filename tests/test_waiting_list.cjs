@@ -45,7 +45,8 @@ const rows = [
         user:{name:"Fixture", email:"fixture@example.test", is_admin:true, role:"admin"},
         links:{}, draft_only:true, buffer_drafts:false, accounts:false, disk_tight:true, disk_full:false,
         styles:{clean:"Clean"}, layouts:{full_gameplay:"Full Gameplay / TikTok"}, ai:{ready:true, provider:"Fixture"},
-        waiting_count:waiting.length, waiting}});
+        waiting_count:waiting.length, waiting,
+        setup:[{level:"error", code:"drafts", title:"Entwürfe", hint:"PEAKCUT_DRAFT_ONLY ist nicht 1. Setze es auf 1, damit nichts veröffentlicht wird."}]}});
       if (url.pathname === "/api/sync") {
         if (url.searchParams.get("v") === String(version)) return route.fulfill({json:{v:version}});
         return route.fulfill({json:{v:version, creators:[], jobs:[job], accounts:[], unread:0,
@@ -80,8 +81,11 @@ const rows = [
     const open = page.getByRole("button", {name:"Open clip: The bridge"});
     const openBox = await open.boundingBox();
     assert.ok(openBox && openBox.height >= 44 && openBox.width >= 44, "open stays a 44px target");
+    assert.match(await page.locator(".wait-row[data-kind=setup]").innerText(), /PEAKCUT_DRAFT_ONLY ist nicht 1/);
+    assert.equal(await page.locator(".wait-row[data-kind=setup]").getByRole("button", {name:"Retry"}).count(), 0);
     await page.evaluate(() => go("overview"));
-    await page.locator(".wait-banner").click();
+    assert.match(await page.locator(".wait-banner", {hasText:"Die Einrichtung"}).innerText(), /1 Punkt/);
+    await page.locator(".wait-banner", {hasText:"waiting on you"}).click();
     await page.locator("#title", {hasText:"Wartet auf dich"}).waitFor();
     const sent = page.waitForResponse(r => r.url().endsWith("/clips/bad1/retry") && r.request().method() === "POST");
     await retry.click();

@@ -89,6 +89,26 @@ pc ps
 
 Dieser Rollback nutzt die vorhandenen Volumes. Prüfe die Medien und Datenbank separat. Spiele Daten nur bei bestätigter Beschädigung aus der Sicherung in kontrollierte Ersatzvolumes ein und halte neuere Medien bis zur Klärung vor. Verwende für die Aktualisierung oder den Rollback keinen Befehl, der die aktiven Volumes löscht.
 
+## Prüfung vor dem Kurztest
+
+Zuerst die Installation prüfen. Der Befehl ändert keine Einstellung, legt keinen Ordner an und ruft keinen Dienst auf. Schlüssel prüft er nur auf Vorhandensein und Form. Jede Zeile ist OK, WARNUNG oder FEHLER, und sie sagt, was zu ändern ist. Ein FEHLER endet mit Exit-Code 1.
+
+Im laufenden Container, mit derselben `pc`-Funktion wie im Abschnitt Aktualisieren:
+
+```bash
+pc exec app python -m studio.doctor
+```
+
+Der Exit-Code muss 0 sein, bevor der Kurztest beginnt. Eine WARNUNG behebst du oder lässt sie bewusst stehen. Einen FEHLER nicht.
+
+Auf dem Host, noch vor `docker compose up`, prüft derselbe Befehl die `.env` zusammen mit den festen Werten aus `deploy/docker-compose.hetzner.yml`:
+
+```bash
+python -m studio.doctor --hetzner
+```
+
+Die Platte des Servers sieht dieser Lauf nicht. Die prüft der Befehl im Container. Dieselben Fehler und Warnungen stehen kompakt unter **Wartet auf dich**, sobald das Dashboard läuft.
+
 ## Kurzer Live-Abnahmetest
 
 1. Verwende einen Live-Teststream, dessen Aufnahme und Weiterverwendung erlaubt sind. Aktiviere zunächst nur diesen Kanal. Prüfe den erkannten Livestatus und dann die Aufnahme mit geschlossenem Browser. Erweitere den Test anschließend auf Twitch, YouTube und Kick und prüfe jeweils Auflösung, FPS und Bitrate gegen das tatsächliche Angebot.

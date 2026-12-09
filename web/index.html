@@ -1347,7 +1347,7 @@ function drawShell() {  const nav = (v, icon, label, extra = "") => `<button cla
   const c = creator();
   const recording = S.creators.filter(x => x.live_job).length;
   let title = {overview:"Home", library:"All videos", settings:"Settings", usage:"AI usage", watchlist:"Watchlist", waiting:"Wartet auf dich"}[S.view] || "", sub = "", act = "";
-  if (S.view === "waiting") sub = "Held clips, Buffer drafts, failed steps and a tight disk. Review stays manual, and nothing here is posted.";
+  if (S.view === "waiting") sub = "Held clips, Buffer drafts, failed steps, a tight disk, and what the install check found. Review stays manual, and nothing here is posted.";
   if (S.view === "usage") sub = "Usage, service limits and pending work.";
   if (S.view === "overview") sub = `${greeting()}. ${S.creators.length} creator${S.creators.length === 1 ? "" : "s"}${recording ? `, ${recording} recording now` : ""}.`;
   if (S.view === "library") sub = "Every video and recording, across all creators.";
@@ -2027,7 +2027,9 @@ function drawOverview() {
   const pst = p => p.status === "posted" ? `<span class="pill ok">Posted</span>` : p.status === "failed" ? `<span class="pill bad">Failed</span>` : p.status === "posting" ? `<span class="pill warn">Posting now</span>` : `<span class="pill warn">${clock(p.due_at)}</span>`;
   const steps = nextSteps(o);
   const waitingN = S.status?.waiting_count || 0;
-  put(box, `${waitingN ? `<button class="wait-banner" data-act="go" data-v="waiting">${ic("clock")}<span><b>${waitingN} waiting on you.</b> Open Wartet auf dich.</span></button>` : ""}<div class="tiles">
+  const setupN = (S.status?.setup || []).length;
+  const banners = `${waitingN ? `<button class="wait-banner" data-act="go" data-v="waiting">${ic("clock")}<span><b>${waitingN} waiting on you.</b> Open Wartet auf dich.</span></button>` : ""}${setupN ? `<button class="wait-banner" data-act="go" data-v="waiting">${ic("warn")}<span><b>Die Einrichtung hat ${setupN} ${setupN === 1 ? "Punkt" : "Punkte"}.</b> Steht unter Wartet auf dich.</span></button>` : ""}`;
+  put(box, `${banners}<div class="tiles">
       <div class="tile"><i>${ic("radio")}</i><b>${o.recording}</b><span>Recording now</span></div>
       <div class="tile"><i>${ic("scissors")}</i><b>${sum("clips_today")}</b><span>Clips today</span></div>
       <div class="tile"><i>${ic("send")}</i><b>${sum("posted_today")}</b><span>Posted today</span></div>
@@ -2413,12 +2415,20 @@ const WAIT_KIND = {disk:"Disk", rate_limit:"Waiting on a limit", recording_fault
 function drawWaiting() {
   const box = $("#waiting"); if (!box) return;
   const rows = S.status?.waiting || [];
-  if (!rows.length) {
+  const setup = Array.isArray(S.status?.setup) ? S.status.setup : [];
+  if (!rows.length && !setup.length) {
     put(box, `<div class="empty"><img src="/brand/favicon.svg" alt=""><b>Nothing is waiting on you</b>Held clips, Buffer drafts and failed steps show up here. Nothing is posted from this list.</div>`);
     return;
   }
+  const setupHtml = setup.map(item => {
+    const kind = item.level === "warn" ? "Hinweis" : "Einrichtung";
+    const title = item.title || "Einrichtung";
+    return `<article class="wait-row" data-kind="setup"><div class="wait-main"><div class="wait-kind">${kind}</div>
+      <h3>${esc(title)}</h3><p>${esc(item.hint || "")}</p></div>
+      <div class="wait-acts"><button class="btn" data-act="go" data-v="settings" aria-label="Open settings: ${esc(title)}">Open</button></div></article>`;
+  }).join("");
   const later = t => t ? ` Retry after ${new Date(t * 1000).toLocaleString()}.` : "";
-  put(box, `<div class="wait-list">${rows.map(item => {
+  const list = rows.map(item => {
     const open = item.open === "clip" && item.clip ? `data-act="openclip" data-j="${esc(item.job)}" data-c="${esc(item.clip)}" aria-label="Open clip: ${esc(item.title)}"`
       : item.open === "storage" ? `data-act="go" data-v="settings" data-tab="storage" aria-label="Open storage"`
       : item.open === "usage" ? `data-act="go" data-v="usage" aria-label="Open AI usage"`
@@ -2432,7 +2442,8 @@ function drawWaiting() {
     return `<article class="wait-row" data-kind="${esc(item.kind)}"><div class="wait-main"><div class="wait-kind">${esc(WAIT_KIND[item.kind] || "Needs a person")}</div>
       <h3>${esc(item.title)}</h3><p>${esc(item.reason)}${esc(later(item.retry_at))}${code ? " " + code : ""}</p></div>
       <div class="wait-acts"><button class="btn" ${open}>Open</button>${retry}</div></article>`;
-  }).join("")}</div>`);
+  }).join("");
+  put(box, `<div class="wait-list">${setupHtml}${list}</div>`);
 }
 function render() {
   drawShell(); drawJobs(); drawStream(); drawSelBar();

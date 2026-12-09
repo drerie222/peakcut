@@ -49,9 +49,12 @@ pc() { docker compose -f docker-compose.yml -f deploy/docker-compose.hetzner.yml
 pc config --quiet
 pc up -d --build
 pc ps
+pc exec app python -m studio.doctor
 pc exec app python -m studio.admin create you@example.org
 curl -fsS https://clips.example.org/healthz
 ```
+
+`python -m studio.doctor` muss mit Exit-Code 0 enden, bevor du Kanäle einschaltest. Der Befehl ändert nichts und ruft keinen Dienst auf. Auf dem Host vor dem Start prüft `python -m studio.doctor --hetzner` die `.env` und die festen Werte der Profildatei. Die Serverplatte sieht nur der Lauf im Container. Details stehen in [docs/OPERATIONS.md](docs/OPERATIONS.md).
 
 Gib das Administratorpasswort interaktiv ein. Bei einem vorhandenen Konto kannst du es mit `pc exec app python -m studio.admin grant you@example.org` zum Administrator machen. Öffne dann `https://clips.example.org/app`. Der Modelldownload benötigt beim ersten Start eine Internetverbindung und schreibt rund 631 MiB in das PeakCut-Volume. App und PostgreSQL haben Healthchecks. Docker startet beendete Dienste automatisch neu. Ein dauerhaft fehlschlagender Healthcheck ist ein Anlass zur Diagnose mit `pc ps` und `pc logs --tail=100 app db`. Ein Healthcheck allein löst keinen Docker-Neustart aus.
 

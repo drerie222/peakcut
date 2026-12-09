@@ -24,7 +24,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 
 from . import admin as admins
 from . import account, load, watchlist
-from . import (accounts, ai, ai_limits, alerts, auth, buffer, config, creators, ctx, db, discord_clips, jobs, live, media,
+from . import (accounts, ai, ai_limits, alerts, auth, buffer, config, creators, ctx, db, discord_clips, doctor, jobs, live, media,
                posting, profiles, render, safe, transcribe, usage, waiting)
 
 from . import tools as _tools  # noqa: E402
@@ -762,7 +762,7 @@ def status(request: Request):
                           "buffer": bool(me_.is_admin and accounts.settings()["watch_buffer"])},
             "youtube": accounts.youtube_ready(), "connect": {p: accounts.can_connect(p) for p in accounts.PLATFORM_NAMES}, "max_upload_mb": config.MAX_UPLOAD_MB, "upload_part_mb": config.UPLOAD_PART_MB, "max_batch": config.MAX_ACTIVE_JOBS_PER_USER,
             "styles": {k: v["label"] for k, v in render.STYLES.items()}, "layouts": render.LAYOUTS,
-            **_waiting_payload()}
+            **_waiting_payload(), "setup": doctor.for_status()}
 
 
 # ================================================================ videos

@@ -46,6 +46,39 @@ check("the branch's commit is read", updates.current(), "a" * 40)
 check("...also when git has packed it away", updates.current(), "b" * 40)
 (fake / ".git" / "HEAD").write_text("c" * 40 + "\n")
 check("...and on a single commit", updates.current(), "c" * 40)
+wt = fake / "work"
+wt.mkdir()
+common = fake / "common"
+wgit = common / "worktrees" / "wt"
+wgit.mkdir(parents=True)
+(wgit / "HEAD").write_text("ref: refs/heads/feature\n")
+(wgit / "commondir").write_text("../..\n")
+(common / "refs" / "heads").mkdir(parents=True)
+(common / "refs" / "heads" / "feature").write_text("d" * 40 + "\n")
+(wt / ".git").write_text("gitdir: ../common/worktrees/wt\n")
+config.ROOT = wt
+check("a worktree follows the gitdir file and the common dir", updates.current(), "d" * 40)
+(common / "refs" / "heads" / "feature").unlink()
+(common / "packed-refs").write_text("# pack-refs with: peeled\n" + "e" * 40 + " refs/heads/feature\n")
+check("a worktree also reads a packed ref from the common dir", updates.current(), "e" * 40)
+linked = fake / "linked"
+(linked / "refs" / "heads").mkdir(parents=True)
+(linked / "HEAD").write_text("ref: refs/heads/main\n")
+(linked / "refs" / "heads" / "main").write_text("f" * 40 + "\n")
+pointer = fake / "pointer"
+pointer.mkdir()
+(pointer / ".git").write_text("gitdir: " + str(linked.resolve()) + "\n")
+config.ROOT = pointer
+check("a .git file that points at a full git dir still works", updates.current(), "f" * 40)
+loop = fake / "loopgit"
+loop.mkdir()
+(loop / "HEAD").write_text("ref: refs/heads/main\n")
+(loop / "commondir").write_text(".\n")
+looproot = fake / "looproot"
+looproot.mkdir()
+(looproot / ".git").write_text("gitdir: " + str(loop.resolve()) + "\n")
+config.ROOT = looproot
+check("a commondir that points at itself does not hang", updates.current(), "")
 config.ROOT = real_root
 check("this folder's own version is found", len(updates.current()), 40)
 
