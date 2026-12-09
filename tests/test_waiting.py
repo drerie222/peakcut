@@ -144,6 +144,10 @@ def test_api(owner, other):
         body = status.json()
         rows = body["waiting"]
         check("status carries the waiting list without a second poll", status.status_code == 200 and body["waiting_count"] == len(rows) >= 7)
+        setup = body.get("setup")
+        check("status carries the install check on its own and does not echo the channel id",
+              isinstance(setup, list) and "gaming-channel" not in json.dumps(setup)
+              and all("retry" not in row for row in setup))
         by = _by_kind(rows)
         check("the API names the held check, the fault code and the Buffer draft",
               "black or unreadable" in next(r["reason"] for r in rows if r["clip"] == "held1")

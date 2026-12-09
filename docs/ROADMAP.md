@@ -1,6 +1,6 @@
 # PeakCut-Roadmap
 
-Stand: 9. Dezember 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster, Aufbewahrung, die Plattenbremse, zwei Aufnahmeplätze, das Schließen von Pull Request #2, die lokalen Trigger-Wörter, der behaltene Live-Mix, Sprecher-Untertitel nur bei passendem Stimmabdruck, die klarere Kodierung, wenn die CPU Luft hat, die drei offenen Punkte M2–M4 vor dem ersten Deploy, das Kartenlayout der Post-Warteschlange auf dem Telefon, die Liste „Wartet auf dich“, der öffentliche Live-Chat von YouTube und Kick, und das automatische Clippen neu veröffentlichter Videos und VODs.
+Stand: 9. Dezember 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster, Aufbewahrung, die Plattenbremse, zwei Aufnahmeplätze, das Schließen von Pull Request #2, die lokalen Trigger-Wörter, der behaltene Live-Mix, Sprecher-Untertitel nur bei passendem Stimmabdruck, die klarere Kodierung, wenn die CPU Luft hat, die drei offenen Punkte M2–M4 vor dem ersten Deploy, das Kartenlayout der Post-Warteschlange auf dem Telefon, die Liste „Wartet auf dich“, der öffentliche Live-Chat von YouTube und Kick, das automatische Clippen neu veröffentlichter Videos und VODs, und die Startprüfung `python -m studio.doctor`.
 
 Jede Zeile ist eine Aufgabe zum Abhaken. Aufwand meint den Umfang der Änderung, keine Kalenderdauer.
 
@@ -114,6 +114,11 @@ Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen ec
   - Server: ja, sobald ein öffentlicher Post das echte Konto trifft
 
 ## Abnahme, bevor der nächste Stand auf den Server geht
+
+- [x] **Startprüfung, bevor irgendetwas live geht.** Erledigt auf diesem Branch, auf dem Stand mit dem Live-Chat und den neuen Videos und VODs. `python -m studio.doctor` läuft lokal und im Container, ändert nichts und ruft keinen Dienst auf. Schlüssel werden nur auf Form geprüft. OK, WARNUNG und FEHLER sagen, was zu ändern ist. Ein FEHLER endet mit Exit-Code 1. `--hetzner` prüft auf dem Host die `.env` gegen `deploy/docker-compose.hetzner.yml`, einschließlich der 2 Stunden für Videos und der 6 Stunden für Live. `PEAKCUT_VOD_LOOKBACK` außerhalb von 1 bis 20, ein Schalter, der nicht 0 oder 1 ist, und ein halbes Twitch-Paar sind Warnungen. Die Serverplatte sieht der Befehl im Container. Dieselben Fehler und Warnungen stehen unter **Wartet auf dich**. Der Kurztest in `docs/OPERATIONS.md` beginnt damit.
+  - Aufwand: klein
+  - Kosten: keine
+  - Server: nein
 
 - [ ] **Ein erlaubter Kurztest, wie `docs/OPERATIONS.md` ihn beschreibt.** Ein Kanal, geschlossener Browser, Auflösung und Bitrate, zwei getrennte Ereignisse, ein Buffer-Entwurf und die Kontrolle, dass kein zweiter Entwurf entsteht, Discord nur in den vorgesehenen Kanal. CPU, RAM und freie SSD daneben notieren. Kein zweiter Kanal, bis dieser eine Durchlauf sitzt.
   - Aufwand: mittel, Betrieb
