@@ -228,6 +228,12 @@ def poll(todo):
     # Fetch the current settings after the network checks. A disabled or edited channel stays stopped.
     limit = recording_limit()
     full, busy = load.render_disk_full(), load.busy()
+    # A published video is allowed to be the thing making the processor busy.
+    # It steps aside so this live recording can start.
+    step_aside = False
+    if busy and not full:
+        from . import vod
+        step_aside = vod.live_may_preempt()
     if full:
         from . import storage
         storage.sweep(reason="disk")
@@ -235,7 +241,7 @@ def poll(todo):
         full = load.render_disk_full()
     day = time.strftime("%Y-%m-%d")
     if not full:
-        health = "CPU or memory load is high." if busy else "Watchlist is checking channels."
+        health = "CPU or memory load is high." if busy and not step_aside else "Watchlist is checking channels."
         discord_clips.event("status", f"{day}:{health}", health)
     history = jobs.list_jobs()
     by_creator = {}
@@ -271,13 +277,13 @@ def poll(todo):
     for c in order:
         row = rows[c["id"]]
         row["reason"] = ("Recording · retaining the current slot" if c["id"] in own
-                         else "Waiting for disk space" if full or tight else "Waiting for CPU or memory" if busy
+                         else "Waiting for disk space" if full or tight else "Waiting for CPU or memory" if busy and not step_aside
                          else "Waiting for the next turn · long wait" if row["waiting_sec"] >= config.WATCH_FAIR_WAIT_SEC
                          else "Waiting for a recording slot")
     for creator in paused:
         if creator in rows:
             rows[creator]["reason"] = "Paused because disk space is low"
-    if full or busy or limit == 0:
+    if full or (busy and not step_aside) or limit == 0:
         _challengers.pop(ctx.uid(), None)
         _show(rows)
         return
@@ -306,8 +312,13 @@ def poll(todo):
     _show(rows)
 
 
+def _draft_source(job):
+    """A watchlist live recording or a published video from a watched channel."""
+    return bool(job.get("watch_broadcast") or job.get("watch_vod"))
+
+
 def on_clip_ready(job, clip):
-    if job.get("watch_broadcast") and accounts.settings()["watch_buffer"] and clip.get("score", 0) > 0:
+    if _draft_source(job) and accounts.settings()["watch_buffer"] and clip.get("score", 0) > 0:
         state = clip.get("watch_export", {}).get("state")
         if state == "draft":
             return
@@ -368,12 +379,15 @@ def export_round():
     """Recover queued draft exports after a restart and leave ambiguous mutations with Buffer's reservation."""
     now = time.time()
     for job in jobs.all_jobs():
-        if not job.get("watch_broadcast"):
+        if not _draft_source(job):
             continue
         with ctx.as_user(job["user"]):
             changed = False
             if job.get("error") and not job.get("watch_error_reported"):
-                discord_clips.event("status", f"{job['id']}:recording", "A watchlist recording failed. Check the watchlist.")
+                if job.get("watch_vod"):
+                    discord_clips.event("status", f"{job['id']}:vod", "A published video could not be clipped. Check the watchlist.")
+                else:
+                    discord_clips.event("status", f"{job['id']}:recording", "A watchlist recording failed. Check the watchlist.")
                 job["watch_error_reported"] = changed = True
             for clip in list(job["clips"]):
                 state = clip.get("watch_export") or {}

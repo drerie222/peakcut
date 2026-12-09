@@ -38,7 +38,7 @@ os.environ.update(
     PEAKCUT_AI_KEY="", PEAKCUT_AI_KEY_FILE="", PEAKCUT_AI_MODELS="",
     DISCORD_CLIPS_WEBHOOK_URL="", DISCORD_LIVE_WEBHOOK_URL="", DISCORD_STATUS_WEBHOOK_URL="",
     BUFFER_API_KEY="fake-key-for-tests", BUFFER_TIKTOK_CHANNEL_ID="gaming-channel",
-    PEAKCUT_GAMING_TRIGGERS="1")
+    PEAKCUT_GAMING_TRIGGERS="1", PEAKCUT_VOD_WATCH="1")
 sys.path.insert(0, ".")
 
 import httpx
@@ -47,7 +47,7 @@ from unittest.mock import patch
 
 from studio import (
     accounts, ai, auth, buffer, candidates, config, creators, ctx, db, discord_clips,
-    entertainment, jobs, live, media, posting, render, storage, transcribe, watchlist,
+    entertainment, jobs, live, media, posting, render, storage, transcribe, vod, watchlist,
 )
 
 # A short stream is enough: the watcher needs a minute of baseline, then two
@@ -546,6 +546,36 @@ def test_pipeline():
             check("Discord hears about each draft on the stand-in webhook",
                   len(drafts) == 2 and len(notices) == 2
                   and {path for path, _payload in discord_sent} <= set(FEEDS.values()))
+
+            # A published video must not start a download while this stream still holds a slot.
+            # The list is a stand-in. Nothing is fetched from Twitch, YouTube or Kick.
+            live.SESSIONS[job["id"]] = session
+            session.ingesting = False
+            session.finished = False
+            session.user_stopped = False
+            creators.update(creator["id"], {"auto_watch": True})
+            older = vod._item("twitch", "old1", "Already there", "https://www.twitch.tv/videos/111111111",
+                              time.time() - 10 * 86400, 90, "archive")
+            newer = vod._item("twitch", "new1", "Just published", "https://www.twitch.tv/videos/222222222",
+                              time.time() - 3600, 90, "archive")
+            listed = {"n": 0}
+
+            def fake_listing(_platform, _url, channel_id=""):
+                listed["n"] += 1
+                return "", ([older] if listed["n"] == 1 else [older, newer]), "", ""
+
+            with patch.object(vod, "listing", side_effect=fake_listing):
+                first = vod.scan([creators.get(creator["id"])])
+                second = vod.scan([creators.get(creator["id"])])
+            check("a live recording stops a published-video download",
+                  vod.blocked_reason() == "recording" and not vod.may_run(),
+                  vod.blocked_reason())
+            check("the VOD scan does not queue a download during the live recording",
+                  listed["n"] == 2 and first["queued"] == 0 and second["queued"] == 0
+                  and second["reason"] == "recording"
+                  and not any(item.get("watch_vod") for item in jobs.all_jobs()),
+                  f"listed={listed['n']} first={first} second={second}")
+            live.SESSIONS.pop(job["id"], None)
 
             # The session cleanup has to finish before retention will touch the files.
             deadline = time.monotonic() + 20

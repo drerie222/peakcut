@@ -29,6 +29,9 @@ def main() -> int:
            "GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": "", "GOOGLE_CLIENT_FILE": "", "PYTHONUNBUFFERED": "1",
            "PEAKCUT_AI_KEY": "", "PEAKCUT_AI_KEY_FILE": "", "PEAKCUT_AI_MODELS": "",
            "BUFFER_API_KEY": "",
+           # The throwaway server must not look up real channels. tests/test_vod.py turns this back on
+           # and feeds it fixtures.
+           "PEAKCUT_VOD_WATCH": "0",
            "PEAKCUT_QUALITY_SPARE": "0",
            "PEAKCUT_UPLOAD_PART_MB": "5", "PEAKCUT_MAX_UPLOAD_MB": "64"}
     log = data / "server.log"
@@ -62,6 +65,7 @@ def main() -> int:
                 ("Discord clip notifications", ["tests/test_discord_clips.py"]),
                 ("gaming watchlist and draft workflow", ["tests/test_watchlist.py"]),
                 ("a live stream becomes one draft per moment", ["tests/test_live_pipeline.py"]),
+                ("newly published videos and past broadcasts", ["tests/test_vod.py"]),
                 ("gaming clip quality and speaker attribution", ["tests/test_clip_quality.py"]),
                 ("mixed gaming audio kept, captions withheld", ["tests/test_mixed_audio.py"]),
                 ("streamer voice against game dialogue", ["tests/test_voice.py"]),
