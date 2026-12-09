@@ -1479,6 +1479,11 @@ def _start_session(creator, url, watch, watch_limit):
     job.update(status="live", stage="Connecting to the stream")
     if watch:
         job.update(watch_broadcast=watch["broadcast"], watch_channel=creator["channel"], title=watch["title"])
+        embed = str(watch.get("embed") or "")
+        # YouTube's past broadcast keeps this video id. Remembering it stops the same
+        # stream being downloaded again once the live recording already has it.
+        if embed and "youtube" in (creator.get("channel") or "").lower() and re.fullmatch(r"[\w-]{11}", embed):
+            job["watch_video"] = embed
     jobs.save(job)
     Session(job, creator).start()
     return job
@@ -1502,6 +1507,13 @@ def _watch_user(uid):
                 from . import discord_clips
                 discord_clips.event("status", "watcher:" + time.strftime("%Y-%m-%d"),
                                     "The watchlist check was interrupted. PeakCut will try again.")
+            try:
+                from . import vod
+                vod.scan(managed)
+            except Exception:  # noqa: BLE001
+                from . import discord_clips
+                discord_clips.event("status", "vod:" + time.strftime("%Y-%m-%d"),
+                                    "Checking for new videos was interrupted. PeakCut will try again.")
         for c in (c for c in todo if not c.get("watchlist")):
             _watch_one(c)
 

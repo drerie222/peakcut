@@ -13,7 +13,8 @@ data = tempfile.TemporaryDirectory(prefix="pc-watch-")
 os.environ.update(PEAKCUT_DATA=data.name, DATABASE_URL="", PEAKCUT_ACCOUNTS="1", PEAKCUT_PUBLIC_URL=BASE,
                   PEAKCUT_FETCH_MODEL="0", PEAKCUT_UPDATE_CHECK="0", PEAKCUT_VERIFY_EMAIL="0",
                   DISCORD_CLIPS_WEBHOOK_URL="", DISCORD_LIVE_WEBHOOK_URL="", DISCORD_STATUS_WEBHOOK_URL="",
-                  BUFFER_API_KEY="", BUFFER_TIKTOK_CHANNEL_ID="gaming-channel")
+                  BUFFER_API_KEY="", BUFFER_TIKTOK_CHANNEL_ID="gaming-channel",
+                  PEAKCUT_VOD_WATCH="0")
 sys.path.insert(0, ".")
 
 import httpx
