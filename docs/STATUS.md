@@ -4,6 +4,8 @@ Stand: 9. Dezember 2026. Grundlage ist `main` bei Commit `e09fae3` (*Add a read-
 
 Am 9. Dezember 2026 liegt auf diesem Stand die Startprüfung `python -m studio.doctor`. Sie läuft lokal und im Container, ändert nichts und ruft keinen Dienst auf. Fehlende oder zu alte ffmpeg-Fassungen, zu wenig freie Platte gegenüber Budget und Reserve, ein Studio ohne Anmeldung auf einer offenen Adresse, fehlendes `PEAKCUT_DRAFT_ONLY`, widersprüchliche Proxy-Werte, Schlüssel nur auf Form, unschreibbare Datenordner, Aufbewahrungswerte außerhalb der Grenzen und VOD-Werte außerhalb der Grenzen (`PEAKCUT_MAX_VIDEO_HOURS`, `PEAKCUT_MAX_LIVE_HOURS`, `PEAKCUT_VOD_LOOKBACK`, die Schalter und ein halbes Twitch-Paar) werden als OK, WARNUNG oder FEHLER genannt. Ein FEHLER endet mit Exit-Code 1. Dieselben Fehler und Warnungen stehen kompakt unter **Wartet auf dich**. Die Update-Prüfung folgt in einem Worktree jetzt der `gitdir`-Datei und dem gemeinsamen Git-Ordner (`commondir`); vorher blieb die laufende Version dort leer.
 
+Am 10. Dezember 2026 sind Chat, Videoliste, Startprüfung und der synthetische Stream-Weg noch einmal auf bestätigte Fehler geprüft worden. Behoben ist, was ein fehlgeschlagener Test gezeigt hat: ffmpeg bekommt nur eine https-Adresse und keine Datei oder ein privates Netz; die Videoliste öffnet eine Weiterleitung nur, wenn der nächste Host erlaubt ist; ein Kick-Websocket mit Zeilenumbruch und ein Handshake ohne Accept-Wert werden abgelehnt; ein automatisch angestelltes Video ohne bekannte Länge oder über dem Ordnerbudget wird nicht geladen; eines, das Budget oder Reserve sprengen würde, wartet; ein laufender Download hält an, wenn eine Aufnahme oder die Platte die Maschine braucht; nach einem Neustart steht die Video-Id unter dem kanonischen Kanallink. Die Startprüfung, die Chat-Pausen und der Abschluss eines schon erkannten Sprungs hatten dabei keinen bestätigten Fehler. Ein Hostname, der per DNS auf eine private Adresse zeigt, wird nicht aufgelöst.
+
 Die jüngeren Betriebshandbücher in diesem Repo sind Deutsch (`HETZNER.md`, `docs/OPERATIONS.md`). README, `GAMING.md` und `DEPLOY.md` sind Englisch. Diese Bestandsaufnahme ist deshalb Deutsch.
 
 ## Kurzfazit
@@ -40,7 +42,7 @@ Die Gaming-, Hetzner-, Buffer- und Discord-Arbeit liegt in den Fork-Commits ab d
 | Discord-Webhooks | Funktioniert, wenn konfiguriert | `studio/discord_clips.py`. Drei URLs: `DISCORD_CLIPS_WEBHOOK_URL`, `DISCORD_LIVE_WEBHOOK_URL`, `DISCORD_STATUS_WEBHOOK_URL`. Leer heißt aus. Versand im Hintergrund, ein Eintrag pro Clip, höchstens drei Versuche. Nur HTTPS auf `discord.com`. |
 | Buffer-Integration für TikTok-Entwürfe | Funktioniert bis zum Entwurf | `studio/buffer.py`, GraphQL an `api.buffer.com`, `saveToDraft: true`. Kein automatisches Veröffentlichen. Hetzner setzt `PEAKCUT_DRAFT_ONLY=1`. Watchlist-Clips laufen über `studio/watchlist.py` `export_round`, nach Qualitätsprüfung. Der Videolink `/pub/buffer/` ist ohne Login abrufbar, aber nur für diese gerenderte Version, höchstens 24 Stunden (`PEAKCUT_BUFFER_LINK_HOURS`), und er endet beim Widerruf, beim Löschen oder Neutrendern und wenn eine Statusprüfung den Entwurf als veröffentlicht sieht (`M2`). |
 | Ressourcenprofil für den kleinen Server | Umgesetzt, Aufnahme synthetisch gemessen | `studio/load.py` bremst bei CPU, freiem RAM und Platte. Hetzner-Limits: App 1,5 vCPU / 2816 MiB, DB 0,3 / 384 MiB, Caddy 0,15 / 96 MiB, 12 GB harte Reserve, zweite Aufnahme pausiert unter 16 GB frei, Rohdateien 168 Stunden, fertige Clips 14 Tage, Prüfung und Entwürfe 30 Tage, Ordnerbudget 40 GB, Ausgabe 24 fps, ein ASR-Thread, ein Encoder-Thread. Die Messung von zwei Stream-Kopien plus einem Render steht in `HETZNER.md`. Sie lief auf zwei CPUs mit synthetischem Material, nicht auf dem Hetzner-Host. |
-| Umfangreiche Tests | Funktioniert | `tests/run.py`. Auf `503c5f6`: 28 Gruppen, 698 bestanden. Nach #11: 29 Gruppen, 737. Mit den ruhigen Bildfenstern: 30 Gruppen, 765. Mit Aufbewahrung und zwei Plätzen: 30 Gruppen, 788. Mit den Trigger-Wörtern: 31 Gruppen, 835. Mit dem behaltenen Live-Mix: 32 Gruppen, 846. Mit der Stimme: 33 Gruppen, 862. Mit der klareren Kodierung: 34 Gruppen, 878. Mit M2–M4: 34 Gruppen, 913. Nach der Warteliste: 37 Gruppen, 977. Mit YouTube- und Kick-Chat: 38 Gruppen, 1089. Mit neuen Videos und VODs: 39 Gruppen, 1146. Mit der Startprüfung: 40 Gruppen, 1229. Mit dem synthetischen Gesamtweg darauf: 41 Gruppen, 1261 bestanden, 0 fehlgeschlagen. Details unten. |
+| Umfangreiche Tests | Funktioniert | `tests/run.py`. Auf `503c5f6`: 28 Gruppen, 698 bestanden. Nach #11: 29 Gruppen, 737. Mit den ruhigen Bildfenstern: 30 Gruppen, 765. Mit Aufbewahrung und zwei Plätzen: 30 Gruppen, 788. Mit den Trigger-Wörtern: 31 Gruppen, 835. Mit dem behaltenen Live-Mix: 32 Gruppen, 846. Mit der Stimme: 33 Gruppen, 862. Mit der klareren Kodierung: 34 Gruppen, 878. Mit M2–M4: 34 Gruppen, 913. Nach der Warteliste: 37 Gruppen, 977. Mit YouTube- und Kick-Chat: 38 Gruppen, 1089. Mit neuen Videos und VODs: 39 Gruppen, 1146. Mit der Startprüfung: 40 Gruppen, 1229. Mit dem synthetischen Gesamtweg darauf: 41 Gruppen, 1261. Nach der Härtung vom 10. Dezember 2026: 41 Gruppen, 1274 bestanden, 0 fehlgeschlagen. Details unten. |
 
 ## Fokus
 
@@ -140,7 +142,7 @@ Die letzten Messungen in `HETZNER.md` und `docs/OPERATIONS.md` stammen aus einem
 
 Umgebung dieser Prüfung: Python 3.12.3, ffmpeg 6.1.1, Abhängigkeiten aus `requirements.txt`. `python -m compileall -q studio tests` endete mit Code 0. Es gibt kein Ruff, Flake8, Mypy oder Coverage-Setup. Eine Abdeckungszahl existiert deshalb nicht.
 
-`python tests/run.py` endete auf `503c5f6` mit Code 0, 698 bestandene Prüfungen in 28 Gruppen. Der Runner zählt Zeilen, die mit `PASS` beginnen. Übersprungene Prüfungen kennt er nicht; im Protokoll stand keine. Pull Request #11: 737 bestanden, 29 Gruppen. Mit den ruhigen Bildfenstern: 765, 30 Gruppen. Mit Aufbewahrung und zwei Plätzen: 788, 30 Gruppen. Mit den Trigger-Wörtern: 835, 31 Gruppen. Mit dem behaltenen Live-Mix: 846, 32 Gruppen. Mit der Stimme gegen Spieldialog: 862, 33 Gruppen. Mit der klareren Kodierung: 878, 34 Gruppen. Mit M2–M4: 913, 34 Gruppen. Nach den Twitch-Fehlercodes, der Unterhaltungsbewertung und der Liste „Wartet auf dich“: 977, 37 Gruppen. Mit dem öffentlichen YouTube- und Kick-Chat: 1089, 38 Gruppen. Mit neuen Uploads und VODs: 1146, 39 Gruppen. Mit der Startprüfung und der Worktree-Version: 1229 bestanden, 0 fehlgeschlagen, 40 Gruppen. Die Startprüfung steht bei 78, die Warteliste bei 29 und die Update-Prüfung bei 46. Dieser Stand, Python 3.12.3 und ffmpeg 6.1.1, lokal am 9. Dezember 2026, nach dem synthetischen Gesamtweg darauf: 1261 bestanden, 0 fehlgeschlagen, 41 Gruppen. Die Trigger-Gruppe steht bei 44, weil die Unterhaltungsbewertung ältere Fälle angepasst hat. Neu in der Tabelle sind der Live-Chat von YouTube und Kick, „newly published videos and past broadcasts“ mit 57 Prüfungen, die Startprüfung mit 78 Prüfungen, und der Weg vom Stream zum Entwurf mit 32 Prüfungen. Die Chat-, VOD- und Startprüfungen öffnen keine Verbindung und laden kein echtes Video. GitHub Actions sind auf diesem Repo seit dem 3. Dezember 2026 nicht mehr gelaufen; die Zahl ist der lokale Lauf.
+`python tests/run.py` endete auf `503c5f6` mit Code 0, 698 bestandene Prüfungen in 28 Gruppen. Der Runner zählt Zeilen, die mit `PASS` beginnen. Übersprungene Prüfungen kennt er nicht; im Protokoll stand keine. Pull Request #11: 737 bestanden, 29 Gruppen. Mit den ruhigen Bildfenstern: 765, 30 Gruppen. Mit Aufbewahrung und zwei Plätzen: 788, 30 Gruppen. Mit den Trigger-Wörtern: 835, 31 Gruppen. Mit dem behaltenen Live-Mix: 846, 32 Gruppen. Mit der Stimme gegen Spieldialog: 862, 33 Gruppen. Mit der klareren Kodierung: 878, 34 Gruppen. Mit M2–M4: 913, 34 Gruppen. Nach den Twitch-Fehlercodes, der Unterhaltungsbewertung und der Liste „Wartet auf dich“: 977, 37 Gruppen. Mit dem öffentlichen YouTube- und Kick-Chat: 1089, 38 Gruppen. Mit neuen Uploads und VODs: 1146, 39 Gruppen. Mit der Startprüfung und der Worktree-Version: 1229 bestanden, 0 fehlgeschlagen, 40 Gruppen. Die Startprüfung steht bei 78, die Warteliste bei 29 und die Update-Prüfung bei 46. Dieser Stand, Python 3.12.3 und ffmpeg 6.1.1, lokal am 9. Dezember 2026, nach dem synthetischen Gesamtweg darauf: 1261 bestanden, 0 fehlgeschlagen, 41 Gruppen. Am 10. Dezember 2026, nach der Härtung: 1274 bestanden, 0 fehlgeschlagen, 41 Gruppen. Die Trigger-Gruppe steht bei 44, weil die Unterhaltungsbewertung ältere Fälle angepasst hat. Neu in der Tabelle sind der Live-Chat von YouTube und Kick (jetzt 117), „newly published videos and past broadcasts“ (jetzt 65), die Startprüfung mit 78 Prüfungen, und der Weg vom Stream zum Entwurf mit 32 Prüfungen. Die Chat-, VOD- und Startprüfungen öffnen keine Verbindung und laden kein echtes Video. GitHub Actions sind auf diesem Repo seit dem 3. Dezember 2026 nicht mehr gelaufen; die Zahl ist der lokale Lauf.
 
 | Gruppe | Bestanden |
 |---|---:|
@@ -158,7 +160,7 @@ Umgebung dieser Prüfung: Python 3.12.3, ffmpeg 6.1.1, Abhängigkeiten aus `requ
 | Discord clip notifications | 33 |
 | gaming watchlist and draft workflow | 34 |
 | a live stream becomes one draft per moment | 32 |
-| newly published videos and past broadcasts | 57 |
+| newly published videos and past broadcasts | 65 |
 | gaming clip quality and speaker attribution | 21 |
 | mixed gaming audio kept, captions withheld | 9 |
 | streamer voice against game dialogue | 16 |
@@ -174,7 +176,7 @@ Umgebung dieser Prüfung: Python 3.12.3, ffmpeg 6.1.1, Abhängigkeiten aus `requ
 | the install check | 78 |
 | the new-version notice | 46 |
 | a jump in loudness or chat | 17 |
-| live chat on YouTube and Kick | 112 |
+| live chat on YouTube and Kick | 117 |
 | no limits by default | 9 |
 | captions never overlap, stuck clips, sentence endings | 20 |
 | ad breaks and frozen screens | 8 |
@@ -185,7 +187,7 @@ Umgebung dieser Prüfung: Python 3.12.3, ffmpeg 6.1.1, Abhängigkeiten aus `requ
 | the storage folder: full drive, open, move | 20 |
 | security: visitor address, email addresses, Google sign-in, prompts | 44 |
 | long logs, the machine monitor, failed recordings, admin day totals | 9 |
-| **Summe** | **1261 bestanden, 0 fehlgeschlagen, 0 übersprungen** |
+| **Summe** | **1274 bestanden, 0 fehlgeschlagen, 0 übersprungen** |
 
 Die Gruppe „fresh installs“ hat das Sprachmodell einmal in den Wegwerf-Datenordner geladen und der Runner hat den Ordner danach gelöscht. Buffer, Discord, KI und Plattformen bleiben in der Suite simuliert. Medien sind synthetisch (ffmpeg-Testbilder), keine fremden Streams. Die Chat-Prüfungen öffnen keine Verbindung zu YouTube oder Kick.
 

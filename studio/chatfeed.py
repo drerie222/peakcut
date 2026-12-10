@@ -111,7 +111,12 @@ def allowed_http(url):
 
 
 def kick_socket_allowed(url):
-    """True only for Kick's own realtime websocket. Anything else is refused before a connection is opened."""
+    """True only for Kick's own realtime websocket. Anything else is refused before a connection is opened.
+
+    The address is copied into the opening request line, so a line break or a space from the
+    channel reply would change that request. Only a plain printable address is accepted."""
+    if not isinstance(url, str) or any(ord(ch) < 33 or ord(ch) > 126 for ch in url):
+        return False
     try:
         parts = urlsplit(url)
     except ValueError:
@@ -798,11 +803,15 @@ def read_handshake(sock, key):
             raise ChatFault("http_429")
         raise ChatFault("network")
     wanted = accept_value(key).encode()
+    matched = False
     for line in head.split(b"\r\n")[1:]:
         if line.lower().startswith(b"sec-websocket-accept:"):
+            matched = True
             if line.split(b":", 1)[1].strip() != wanted:
                 raise ChatFault("format")
             break
+    if not matched:
+        raise ChatFault("format")
     return rest
 
 

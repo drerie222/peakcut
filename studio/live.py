@@ -1,5 +1,6 @@
 """Live sessions: record a stream into a rolling buffer, transcribe as it goes, let the AI pick clips."""
 import collections
+import ipaddress
 import json
 import logging
 import math
@@ -10,6 +11,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import numpy as np
 
@@ -110,6 +112,31 @@ class _Quiet:
     def error(self, m): pass
 
 
+def playable_url(url) -> bool:
+    """True when ffmpeg may open this stream address.
+
+    The address comes from the platform, so it is not trusted. A file, a private network, or a
+    line break must not become an ffmpeg input."""
+    if not isinstance(url, str) or not url or any(ord(ch) < 33 or ord(ch) > 126 for ch in url):
+        return False
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    if parts.scheme != "https" or parts.username or parts.password:
+        return False
+    host = (parts.hostname or "").lower().rstrip(".")
+    if not host or host in ("localhost",) or host.endswith((".localhost", ".local", ".internal")):
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    if address is not None and not address.is_global:
+        return False
+    return True
+
+
 def resolve(url: str, height=None) -> dict:
     """Ask yt-dlp for the stream's playable address. Raises NotLive if the channel is offline."""
     import yt_dlp
@@ -136,7 +163,7 @@ def resolve(url: str, height=None) -> dict:
         raise NotLive("This channel is not live right now.")
     fmts = info.get("requested_formats") or [info]
     urls = [fmt.get("url") for fmt in fmts]
-    if not all(urls):
+    if not urls or not all(playable_url(item) for item in urls):
         raise CaptureUnavailable("missing_stream_address")
     title = info.get("title") or ""
     if "(live)" in title and info.get("description"):  # Twitch puts the real stream title here

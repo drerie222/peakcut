@@ -44,6 +44,8 @@ class _FairQueue:
         if not job or not job.get("watch_vod"):
             return False
         from . import vod
+        if job.get("vod_bytes") and vod.room_for(job.get("vod_bytes")) != "ok":
+            return True
         return not vod.may_run()
 
     def _admit(self) -> bool:
@@ -198,7 +200,7 @@ def job_dir(jid) -> Path:
 
 
 HIDDEN = ("dir", "user", "source_path", "recover", "candidates", "recording_offsets", "recording_probe_part",
-          "quiet_reviews")
+          "quiet_reviews", "vod_bytes")
 
 
 def public(job) -> dict:
@@ -750,7 +752,7 @@ def _piece_again(job, clip):
     until = clip["end"] + PAD if not job.get("duration") else min(job["duration"], clip["end"] + PAD)
     try:
         piece = media.download_section(src["url"], d / "clips", f"{clip['id']}.src", want, until,
-                                       int(job["options"]["quality"]), exact=True)
+                                       int(job["options"]["quality"]), exact=True, watch=bool(job.get("watch_vod")))
         meta = media.probe(piece)
     except Exception as e:  # noqa: BLE001
         raise RuntimeError(f"Could not fetch this part of the video: {safe.friendly(e, 250)}") from e
@@ -767,7 +769,8 @@ def _fetch_piece(job, clip, full_audio):
     try:
         want = max(0.0, clip["start"] - PAD)
         piece = media.download_section(job["source"]["url"], d / "clips", f"{clip['id']}.src", want,
-                                       min(job["duration"], clip["end"] + PAD), int(o["quality"]))
+                                       min(job["duration"], clip["end"] + PAD), int(o["quality"]),
+                                       watch=bool(job.get("watch_vod")))
         wav = d / "clips" / f"{clip['id']}.wav"
         media.extract_audio(piece, wav)
         part = media.load_audio(wav)
@@ -814,12 +817,12 @@ def _facecam(job, path=None) -> list | None:
     return job["facecam"]
 
 
-def _vod_wait(job, fetch=None) -> bool:
-    """Stop a published video so a live recording can use the machine. It is queued again."""
+def _vod_wait(job, fetch=None, *, force=False) -> bool:
+    """Stop a published video so a live recording or the disk can use the machine. It is queued again."""
     if not job.get("watch_vod"):
         return False
     from . import vod
-    if vod.may_run():
+    if not force and vod.may_run():
         return False
     job["resume"] = True
     _set(job, status="queued", stage=_VOD_WAIT, error=None)
@@ -871,9 +874,24 @@ def _run_job(job):
         meta = media.info(src["url"])
         if meta["kind"] != "video":
             raise RuntimeError("That link is a channel or playlist, not a single video. Paste the link of one video.")
+        if job.get("watch_vod"):
+            from . import vod
+            if vod.length_blocked(meta["duration"]):
+                fetch.shutdown(wait=False)
+                raise RuntimeError("That video's length is unknown or over the hour limit, so it was not downloaded.")
+            fit = vod.room_for(meta.get("bytes") or 0)
+            if fit == "never":
+                fetch.shutdown(wait=False)
+                raise RuntimeError("That video is larger than the folder budget, so it was not downloaded.")
+            if fit == "wait":
+                job["vod_bytes"] = int(meta["bytes"])
+                _vod_wait(job, fetch, force=True)
+                return
         if ((o["range_end"] or meta["duration"]) - (o["range_start"] or 0)) > config.MAX_VIDEO_HOURS * 3600:
+            fetch.shutdown(wait=False)
             raise RuntimeError(f"That is longer than {config.MAX_VIDEO_HOURS:g} hours. Choose a shorter part of it under Options.")
         if meta["is_live"]:
+            fetch.shutdown(wait=False)
             raise RuntimeError("This link is a live stream, so it would never finish downloading. Open the creator, "
                                "put this link under Setup, and press Start recording instead.")
         _set(job, title=meta["title"], uploader=meta["uploader"], duration=meta["duration"])
@@ -888,9 +906,16 @@ def _run_job(job):
         pieces = span > LONG_VIDEO or meta["duration"] <= 0
         if _vod_wait(job, fetch):
             return
-        if not pieces:  # shorter video: fetch all of it in the background while the audio is worked on
-            video = fetch.submit(media.download, src["url"], d, int(o["quality"]))
-        audio_file = media.download_audio(src["url"], d, lambda p: _set(job, progress=0.03 + 0.1 * p))
+        watch = bool(job.get("watch_vod"))
+        try:
+            if not pieces:  # shorter video: fetch all of it in the background while the audio is worked on
+                video = fetch.submit(media.download, src["url"], d, int(o["quality"]), watch=watch)
+            audio_file = media.download_audio(src["url"], d, lambda p: _set(job, progress=0.03 + 0.1 * p), watch=watch)
+        except media.DownloadStopped:
+            if meta.get("bytes"):
+                job["vod_bytes"] = int(meta["bytes"])
+            _vod_wait(job, fetch, force=True)
+            return
     else:
         pieces, audio_file = False, Path(src["path"])
         info = media.probe(audio_file)
@@ -938,10 +963,14 @@ def _run_job(job):
                 path = None
                 try:
                     path = video.result()
+                except media.DownloadStopped:
+                    raise
                 except Exception as e:  # noqa: BLE001 - sites sometimes refuse a download
                     notes.append(f"Video download refused once ({str(e)[-80:]}), retrying")
                     try:
-                        path = media.download(src["url"], d, int(o["quality"]))
+                        path = media.download(src["url"], d, int(o["quality"]), watch=bool(job.get("watch_vod")))
+                    except media.DownloadStopped:
+                        raise
                     except Exception as e2:  # noqa: BLE001
                         notes.append(f"Whole-video download failed ({str(e2)[-80:]}), fetching clip parts instead")
                 if path:
@@ -1164,7 +1193,11 @@ def _worker(quick_only=False):
         token = ctx._uid.set(job["user"])  # everything this job does runs as its owner
         try:
             if kind == "job":
-                _run_job(job)
+                try:
+                    _run_job(job)
+                except media.DownloadStopped:
+                    _vod_wait(job, force=True)
+                    continue
             else:
                 clip = next(c for c in job["clips"] if c["id"] == cid)
                 words = []
