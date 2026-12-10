@@ -206,6 +206,10 @@ except chatfeed.ChatFault as exc:
 check("kick's own realtime host is allowed",
       chatfeed.kick_socket_allowed("wss://realtime.us-east-1.platform.kick.com/connection/websocket"), True)
 check("a local websocket is not allowed", chatfeed.kick_socket_allowed("wss://127.0.0.1/connection/websocket"), False)
+_BREAK = "wss://realtime.us-east-1.platform.kick.com/connection/websocket?x=\r\nGET /secret HTTP/1.1"
+check("a websocket address with a line break is refused", chatfeed.kick_socket_allowed(_BREAK), False)
+check("a normal kick query is still allowed",
+      chatfeed.kick_socket_allowed("wss://realtime.us-east-1.platform.kick.com/connection/websocket?token=abc"), True)
 with patch("studio.chatfeed.socket.create_connection", side_effect=AssertionError("network")):
     try:
         chatfeed.open_websocket("wss://evil.example/connection/websocket")
@@ -299,6 +303,11 @@ try:
     check("a bad accept value is a format fault", False)
 except chatfeed.ChatFault as exc:
     check("a bad accept value is a format fault", exc.code, "format")
+try:
+    chatfeed.read_handshake(Raw(b"HTTP/1.1 101 Switching Protocols\r\n\r\n"), key)
+    check("a handshake without the accept value is refused", False)
+except chatfeed.ChatFault as exc:
+    check("a handshake without the accept value is refused", exc.code, "format")
 
 
 def silence(made):
@@ -525,6 +534,45 @@ check("the env example names both switches", "PEAKCUT_YOUTUBE_CHAT" in example a
 page = Path("web/index.html").read_text(encoding="utf-8")
 check("the live card can say chat is paused", "L.chat_fault" in page and "Loudness still counts" in page, True)
 check("both switches are on in this process", config.YOUTUBE_CHAT and config.KICK_CHAT, True)
+
+
+class _FileStream:
+    """A platform reply whose playable address is not https. No socket is opened."""
+
+    def __init__(self, opts):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def extract_info(self, url, download=False):
+        return {"is_live": True, "title": "Fixture", "uploader": "Fixture",
+                "requested_formats": [{"url": "file:///etc/passwd"}, {"url": "https://127.0.0.1/live.m3u8"},
+                                      {"url": "https://10.1.1.5/live.m3u8"}, {"url": "https://169.254.169.254/latest"}]}
+
+
+with patch("yt_dlp.YoutubeDL", _FileStream):
+    try:
+        leaked = live.resolve("https://kick.com/someone")
+    except live.CaptureUnavailable as exc:
+        check("a file, loopback or private address is not passed to ffmpeg", exc.code, "missing_stream_address")
+    else:
+        check("a file, loopback or private address is not passed to ffmpeg", leaked.get("urls"), [])
+with patch("yt_dlp.YoutubeDL", type("Ok", (), {
+    "__init__": lambda self, opts: None,
+    "__enter__": lambda self: self,
+    "__exit__": lambda self, *a: False,
+    "extract_info": lambda self, url, download=False: {
+        "is_live": True, "title": "Fixture", "uploader": "Fixture",
+        "url": "https://video.example.com/live.m3u8"}})):
+    try:
+        fine = live.resolve("https://kick.com/someone")
+        check("an https stream address is still used", fine.get("urls"), ["https://video.example.com/live.m3u8"])
+    except live.CaptureUnavailable as exc:
+        check("an https stream address is still used", exc.code, "missing_stream_address")
 
 print("ALL PASSED" if not fails else f"{len(fails)} FAILED")
 shutil.rmtree(os.environ["PEAKCUT_DATA"], ignore_errors=True)

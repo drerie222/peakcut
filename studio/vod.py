@@ -75,6 +75,18 @@ def _host_ok(url):
     return (parts.hostname or "").lower() in _HOSTS
 
 
+class _Guard(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only when the next address is still one of the allowed hosts.
+
+    The check happens before the next connection is opened."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        if not _host_ok(target):
+            raise FetchError("blocked")
+        return super().redirect_request(req, fp, code, msg, headers, target)
+
+
 def _read(url, *, accept="*/*", data=None, headers=None, timeout=12, limit=2_000_000):
     """Fetch one allowed https URL. The address and the body are not put in the error."""
     if not _host_ok(url):
@@ -83,7 +95,7 @@ def _read(url, *, accept="*/*", data=None, headers=None, timeout=12, limit=2_000
         url, data=data, method="POST" if data is not None else "GET",
         headers={**profiles.UA, "Accept": accept, **(headers or {})})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.build_opener(_Guard()).open(req, timeout=timeout) as resp:
             if not _host_ok(resp.geturl()):
                 raise FetchError("blocked")
             raw = resp.read(limit + 1)
@@ -586,6 +598,15 @@ def _save_book(channels):
     tmp.replace(path)
 
 
+def _book_key(channel):
+    """The same channel link the next look will use, so a restart writes the id where it is read."""
+    from . import watchlist
+    try:
+        return watchlist.channel_url(str(channel or ""))[1]
+    except ValueError:
+        return str(channel or "")
+
+
 def reconcile():
     """A job that exists is already handled, even if the id was not written before a restart."""
     from . import jobs
@@ -597,7 +618,7 @@ def reconcile():
                 continue
             if job.get("error") and "live stream" in str(job.get("error") or "").lower() and not job.get("duration"):
                 continue
-            key = str(job.get("watch_channel") or "")
+            key = _book_key(job.get("watch_channel") or "")
             if not key:
                 continue
             rec = _blank(channels.get(key) if isinstance(channels.get(key), dict) else {})
@@ -660,6 +681,54 @@ def blocked_reason():
 def may_run():
     """False while a live stream, the disk reserve, the folder budget or the processor needs the machine."""
     return blocked_reason() == ""
+
+
+def length_blocked(duration):
+    """True when an automatic download must not start because the length is missing or over the cap.
+
+    No cap (the setting is 0) leaves the decision to the disk check."""
+    cap = config.MAX_VIDEO_HOURS
+    if cap >= 10 ** 6:
+        return False
+    try:
+        seconds = float(duration or 0)
+    except (TypeError, ValueError):
+        return True
+    return seconds != seconds or seconds <= 0 or seconds > cap * 3600
+
+
+def room_for(nbytes):
+    """Whether a file of this size may be downloaded: ok, wait, or never.
+
+    `never` means it is larger than the folder budget, so waiting will not help.
+    `wait` means it would cross the budget or the free-space reserve on the disk as it is now."""
+    try:
+        nbytes = int(nbytes or 0)
+    except (TypeError, ValueError):
+        return "ok"
+    if nbytes <= 0:
+        return "ok"
+    budget = config.STORAGE_BUDGET_GB * 1e9
+    if budget and nbytes > budget:
+        return "never"
+    from . import storage
+    if budget and storage.used_bytes() + nbytes > budget:
+        return "wait"
+    from . import load
+    free = min(load._state.get("disk_free", 99.0), load._state.get("render_free", 99.0)) * 1e9
+    if free - nbytes < load.MIN_FREE_DISK_GB * 1e9:
+        return "wait"
+    return "ok"
+
+
+def download_blocked():
+    """True while a published-video download should stop and let the machine recover.
+
+    A busy processor by itself does not stop a download that has already started. A live
+    recording, a channel that still needs a slot, the disk reserve and the folder budget do."""
+    if _recording() or _live_demand():
+        return True
+    return _resources_blocked() in ("disk", "budget")
 
 
 def live_may_preempt():

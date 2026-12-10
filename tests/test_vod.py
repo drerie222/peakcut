@@ -439,6 +439,155 @@ def profiles_live():
     return profiles
 
 
+def test_redirect_and_restart_and_download():
+    """Redirects, a non-canonical channel after restart, and a download that must not start."""
+    import urllib.error
+    import urllib.request
+    from studio import media
+
+    Guard = getattr(vod, "_Guard", None)
+    refused = allowed = False
+    if Guard:
+        req = urllib.request.Request("https://www.youtube.com/feeds/videos.xml?channel_id=" + CHANNEL)
+        try:
+            Guard().redirect_request(req, None, 302, "Found", {}, "http://169.254.169.254/latest/meta-data")
+        except vod.FetchError as exc:
+            refused = exc.code == "blocked"
+        try:
+            nxt = Guard().redirect_request(
+                req, None, 302, "Found", {}, "https://youtube.com/feeds/videos.xml?channel_id=" + CHANNEL)
+            allowed = str(getattr(nxt, "full_url", "")).startswith("https://youtube.com/")
+        except vod.FetchError:
+            allowed = False
+    direct = False
+
+    def build(*handlers):
+        class Stop:
+            def open(self, *args, **kwargs):
+                raise urllib.error.URLError("stop")
+        build.handlers = handlers
+        return Stop()
+
+    build.handlers = ()
+    with patch("urllib.request.urlopen", side_effect=AssertionError("direct")), \
+            patch("urllib.request.build_opener", build):
+        try:
+            vod._read("https://www.youtube.com/feeds/videos.xml?channel_id=" + CHANNEL)
+        except AssertionError:
+            direct = True
+        except vod.FetchError:
+            direct = False
+    uses = Guard is not None and any(isinstance(item, Guard) for item in build.handlers)
+    check("a redirect to a link-local address is refused before a connection", refused)
+    check("a redirect that stays on an allowed host can continue", allowed)
+    check("the video list does not open a redirect by itself", (not direct) and uses)
+
+    raw = "https://youtube.com/@DupTester/videos"
+    norm = "https://www.youtube.com/@DupTester"
+    with ctx.as_user(UID), quiet(), patch.object(vod, "_read", Feed()), \
+            patch.object(vod, "_recording", return_value=False), patch.object(vod, "_live_demand", return_value=False), \
+            patch.object(storage, "used_bytes", return_value=0), patch.object(vod, "may_run", return_value=True):
+        for existing in list(jobs._jobs.values()):
+            if existing.get("watch_vod") and existing.get("status") in ("queued", "running"):
+                existing["status"] = "done"
+        creator = creators.create(
+            {"name": "Dup Tester", "channel": raw, "layout": "full_gameplay", "auto_watch": True},
+            watchlist={"key": "youtube:@duptester", "priority": "C", "order": 3})
+        vod._CACHE.clear()
+        vod._save_book({norm: {"baseline": True, "ids": ["youtube:" + OLD], "error": "", "channel_id": CHANNEL,
+                               "fallback": ""}})
+        remembered = jobs.create(
+            {"type": "url", "url": f"https://www.youtube.com/watch?v={NEW}", "name": "Already queued"},
+            {}, creator=creator["id"], enqueue=False,
+            extra={"watch_vod": "youtube:" + NEW, "watch_channel": raw})
+        remembered["status"] = "done"
+        vod.reconcile()
+        with jobs._lock:
+            jobs._jobs.pop(remembered["id"], None)
+            jobs._by_user.get(UID, {}).pop(remembered["id"], None)
+        vod._CACHE.clear()
+        feed = Feed()
+        feed.ids = [OLD, NEW]
+        with patch.object(vod, "_read", feed):
+            again = vod.scan([creator])
+        check("the same video is not queued again when the channel link was not canonical", again["queued"] == 0)
+
+        calls = []
+
+        def info_unknown(url):
+            return {"title": "Unknown", "uploader": "u", "duration": 0, "is_live": False,
+                    "kind": "video", "thumbnail": "", "bytes": 0}
+
+        def info_huge(url):
+            return {"title": "Huge", "uploader": "u", "duration": 600, "is_live": False,
+                     "kind": "video", "thumbnail": "", "bytes": 50 * 10 ** 9}
+
+        def grabbed(*args, **kwargs):
+            calls.append("download")
+            raise AssertionError("downloaded")
+
+        unknown = jobs.create(
+            {"type": "url", "url": "https://www.youtube.com/watch?v=ddddddddddd", "name": "Unknown"},
+            {}, creator=creator["id"], enqueue=False,
+            extra={"watch_vod": "youtube:ddddddddddd", "watch_channel": raw})
+        with patch.object(config, "MAX_VIDEO_HOURS", 2), patch.object(media, "info", info_unknown), \
+                patch.object(media, "download_audio", grabbed), patch.object(media, "download", grabbed), \
+                patch.object(media, "save_thumb", lambda *a, **k: False), patch.object(vod, "may_run", return_value=True):
+            try:
+                jobs._run_job(unknown)
+            except Exception:
+                pass
+        check("an unknown length is not downloaded when the hour cap is set", calls == [])
+
+        calls.clear()
+        huge = jobs.create(
+            {"type": "url", "url": "https://www.youtube.com/watch?v=eeeeeeeeeee", "name": "Huge"},
+            {}, creator=creator["id"], enqueue=False,
+            extra={"watch_vod": "youtube:eeeeeeeeeee", "watch_channel": raw})
+        with patch.object(config, "STORAGE_BUDGET_GB", 40), patch.object(storage, "used_bytes", return_value=0), \
+                patch.object(media, "info", info_huge), patch.object(media, "download_audio", grabbed), \
+                patch.object(media, "download", grabbed), patch.object(media, "save_thumb", lambda *a, **k: False), \
+                patch.object(vod, "may_run", return_value=True):
+            try:
+                jobs._run_job(huge)
+            except Exception:
+                pass
+        check("a video larger than the folder budget is not downloaded", calls == [])
+
+        calls.clear()
+        tight = jobs.create(
+            {"type": "url", "url": "https://www.youtube.com/watch?v=fffffffffff", "name": "Tight"},
+            {}, creator=creator["id"], enqueue=False,
+            extra={"watch_vod": "youtube:fffffffffff", "watch_channel": raw})
+
+        def info_tight(url):
+            return {"title": "Tight", "uploader": "u", "duration": 600, "is_live": False,
+                    "kind": "video", "thumbnail": "", "bytes": 30 * 10 ** 9}
+
+        with patch.object(config, "STORAGE_BUDGET_GB", 40), \
+                patch.object(storage, "used_bytes", return_value=20 * 10 ** 9), \
+                patch.object(media, "info", info_tight), patch.object(media, "download_audio", grabbed), \
+                patch.object(media, "download", grabbed), patch.object(media, "save_thumb", lambda *a, **k: False), \
+                patch.object(vod, "may_run", return_value=True):
+            try:
+                jobs._run_job(tight)
+            except Exception:
+                pass
+            waiting = jobs._q._waiting_vod(("job", tight["id"]))
+        check("a video that would cross the budget waits instead of downloading", calls == [] and waiting)
+
+        blocked = getattr(vod, "download_blocked", None)
+        stops = False
+        if blocked:
+            with patch.object(load, "disk_tight", return_value=True), \
+                    patch.object(load, "render_disk_full", return_value=False), \
+                    patch.object(load, "busy", return_value=False), \
+                    patch.object(vod, "_recording", return_value=False), \
+                    patch.object(vod, "_live_demand", return_value=False):
+                stops = blocked() is True
+        check("a download in progress is blocked once the disk reserve is crossed", stops)
+
+
 def main():
     config.user_dir(UID).mkdir(parents=True, exist_ok=True)
     test_parsers()
@@ -449,6 +598,7 @@ def main():
     test_sources_and_fallback()
     test_scan_once_and_drafts()
     test_live_still_starts_when_a_vod_is_the_load()
+    test_redirect_and_restart_and_download()
     print("\n%d failed" % len(fails) if fails else "\nALL PASSED", flush=True)
     return 1 if fails else 0
 

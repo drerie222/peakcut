@@ -1,6 +1,6 @@
 # PeakCut-Roadmap
 
-Stand: 9. Dezember 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster, Aufbewahrung, die Plattenbremse, zwei Aufnahmeplätze, das Schließen von Pull Request #2, die lokalen Trigger-Wörter, der behaltene Live-Mix, Sprecher-Untertitel nur bei passendem Stimmabdruck, die klarere Kodierung, wenn die CPU Luft hat, die drei offenen Punkte M2–M4 vor dem ersten Deploy, das Kartenlayout der Post-Warteschlange auf dem Telefon, die Liste „Wartet auf dich“, der öffentliche Live-Chat von YouTube und Kick, das automatische Clippen neu veröffentlichter Videos und VODs, die Startprüfung `python -m studio.doctor`, und der synthetische Gesamtweg vom Stream bis zum Entwurf.
+Stand: 10. Dezember 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster, Aufbewahrung, die Plattenbremse, zwei Aufnahmeplätze, das Schließen von Pull Request #2, die lokalen Trigger-Wörter, der behaltene Live-Mix, Sprecher-Untertitel nur bei passendem Stimmabdruck, die klarere Kodierung, wenn die CPU Luft hat, die drei offenen Punkte M2–M4 vor dem ersten Deploy, das Kartenlayout der Post-Warteschlange auf dem Telefon, die Liste „Wartet auf dich“, der öffentliche Live-Chat von YouTube und Kick, das automatische Clippen neu veröffentlichter Videos und VODs, die Startprüfung `python -m studio.doctor`, der synthetische Gesamtweg vom Stream bis zum Entwurf, und die Härtung dieser neuen Wege vor dem ersten Deploy.
 
 Jede Zeile ist eine Aufgabe zum Abhaken. Aufwand meint den Umfang der Änderung, keine Kalenderdauer.
 
@@ -122,6 +122,11 @@ Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen ec
 
 - [x] **Geschlossener Weg vom synthetischen Stream bis zum Entwurf.** Erledigt auf diesem Branch. `tests/test_live_pipeline.py` schickt 150 Sekunden lokal erzeugtes Bild, Facecam und Ton durch die echte Pipeline: Lautstärkesprung, danach ein Chat-Burst, Auswahl, 1080×1920-Render, eingebrannte Untertitel von der Mikrofonspur, ein Buffer-Entwurf pro Ereignis, kein zweiter Entwurf beim erneuten Export, Discord nur gegen eine Attrappe, Aufbewahrung. Nichts wird veröffentlicht, kein KI-Key und kein echtes Konto wird benutzt. Sechs Läufe: etwa 29,5 s Wandzeit, 34 s CPU, 435 MiB RAM, 274 MiB Platte. `python tests/probelauf.py` ist derselbe Weg und druckt diese Spitzen. Ein Fehler ist dabei behoben: endete der Stream zwischen Erkennung und Abschluss, fiel ein schon gemeldeter Sprung weg. Der Abschluss wartet jetzt auf diesen Sprung. Der Kurztest auf einem echten Stream bleibt der nächste Punkt.
   - Aufwand: mittel
+  - Kosten: keine
+  - Server: nein
+
+- [x] **Härtung von Chat, Videoliste, Startprüfung und dem synthetischen Stream-Weg.** Erledigt auf diesem Branch, nur an Stellen, die ein vorher fehlgeschlagener Test gezeigt hat. ffmpeg öffnet nur https-Adressen, keine Datei und kein privates Netz. Die Videoliste folgt einer Weiterleitung nur zu einem erlaubten Host. Ein Kick-Websocket mit Zeilenumbruch und ein Handshake ohne Accept-Wert werden abgelehnt. Ein automatisch angestelltes Video ohne bekannte Länge oder über dem Ordnerbudget wird nicht geladen; eines, das Budget oder Reserve sprengen würde, wartet. Ein laufender Download hält an, wenn eine Aufnahme oder die Platte die Maschine braucht. Nach einem Neustart steht die Video-Id unter dem kanonischen Kanallink. Die Startprüfung, die Chat-Pausen und der Abschluss eines schon erkannten Sprungs bleiben, wie sie sind: dort war kein bestätigter Fehler. Ein Hostname, der per DNS auf eine private Adresse zeigt, wird nicht aufgelöst.
+  - Aufwand: klein
   - Kosten: keine
   - Server: nein
 
