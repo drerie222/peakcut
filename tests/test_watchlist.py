@@ -123,8 +123,9 @@ def test_backoff():
 
 
 def gaming_fixture(path):
+    # The noise seed is fixed so the facecam edge is the same picture on every run.
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
-                    "nullsrc=s=640x360:r=8,noise=alls=26:allf=t,drawbox=x=0:y=325:w=640:h=5:color=white@0.35:t=fill",
+                    "nullsrc=s=640x360:r=8,noise=all_seed=7:alls=26:allf=t,drawbox=x=0:y=325:w=640:h=5:color=white@0.35:t=fill",
                     "-f", "lavfi", "-i", "color=c=0xDD9966:s=152x88:r=8",
                     "-f", "lavfi", "-i", "color=c=0x40AAF0:s=84x32:r=8",
                     "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",

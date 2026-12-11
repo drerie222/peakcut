@@ -1,6 +1,6 @@
 # PeakCut-Roadmap
 
-Stand: 10. Dezember 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster, Aufbewahrung, die Plattenbremse, zwei Aufnahmeplätze, das Schließen von Pull Request #2, die lokalen Trigger-Wörter, der behaltene Live-Mix, Sprecher-Untertitel nur bei passendem Stimmabdruck, die klarere Kodierung, wenn die CPU Luft hat, die drei offenen Punkte M2–M4 vor dem ersten Deploy, das Kartenlayout der Post-Warteschlange auf dem Telefon, die Liste „Wartet auf dich“, der öffentliche Live-Chat von YouTube und Kick, das automatische Clippen neu veröffentlichter Videos und VODs, die Startprüfung `python -m studio.doctor`, der synthetische Gesamtweg vom Stream bis zum Entwurf, und die Härtung dieser neuen Wege vor dem ersten Deploy.
+Stand: 11. Dezember 2026. Grundlage ist [STATUS.md](STATUS.md). Abgehakt sind Pull Request #11, die ruhigen Bildfenster, Aufbewahrung, die Plattenbremse, zwei Aufnahmeplätze, das Schließen von Pull Request #2, die lokalen Trigger-Wörter, der behaltene Live-Mix, Sprecher-Untertitel nur bei passendem Stimmabdruck, die klarere Kodierung, wenn die CPU Luft hat, die drei offenen Punkte M2–M4 vor dem ersten Deploy, das Kartenlayout der Post-Warteschlange auf dem Telefon, die Liste „Wartet auf dich“, der öffentliche Live-Chat von YouTube und Kick, das automatische Clippen neu veröffentlichter Videos und VODs, die Startprüfung `python -m studio.doctor`, der synthetische Gesamtweg vom Stream bis zum Entwurf, die Härtung dieser neuen Wege vor dem ersten Deploy (Pull Request #27), und die stabile Facecam-Messung.
 
 Jede Zeile ist eine Aufgabe zum Abhaken. Aufwand meint den Umfang der Änderung, keine Kalenderdauer.
 
@@ -122,6 +122,11 @@ Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen ec
 
 - [x] **Geschlossener Weg vom synthetischen Stream bis zum Entwurf.** Erledigt auf diesem Branch. `tests/test_live_pipeline.py` schickt 150 Sekunden lokal erzeugtes Bild, Facecam und Ton durch die echte Pipeline: Lautstärkesprung, danach ein Chat-Burst, Auswahl, 1080×1920-Render, eingebrannte Untertitel von der Mikrofonspur, ein Buffer-Entwurf pro Ereignis, kein zweiter Entwurf beim erneuten Export, Discord nur gegen eine Attrappe, Aufbewahrung. Nichts wird veröffentlicht, kein KI-Key und kein echtes Konto wird benutzt. Sechs Läufe: etwa 29,5 s Wandzeit, 34 s CPU, 435 MiB RAM, 274 MiB Platte. `python tests/probelauf.py` ist derselbe Weg und druckt diese Spitzen. Ein Fehler ist dabei behoben: endete der Stream zwischen Erkennung und Abschluss, fiel ein schon gemeldeter Sprung weg. Der Abschluss wartet jetzt auf diesen Sprung. Der Kurztest auf einem echten Stream bleibt der nächste Punkt.
   - Aufwand: mittel
+  - Kosten: keine
+  - Server: nein
+
+- [x] **Facecam-Messung, die bei einem vollen Testlauf nicht von einem einzelnen Bild abhängt.** Erledigt auf diesem Branch. Eine Kamera mit Abstand zum Bildrand wird nicht mehr bis an den Rand verlängert. Die Kante wird aus mehreren Zeitpunkten gelesen. Die synthetischen Testbilder haben einen festen Rausch-Seed; die Facecam-Bilder zusätzlich einen Encoder-Thread. Die Prüfung „Größe“ und „Höhe“ bleibt bei einem Pixel, und ein eigener Fall verlangt, dass die Lücke unter der Kamera Spiel bleibt.
+  - Aufwand: klein
   - Kosten: keine
   - Server: nein
 
