@@ -198,6 +198,29 @@ def _game_past_border(inside, game) -> bool:
     return any(float(np.median(strip)) > limit for strip in strips)
 
 
+def _past_real_border(side, opposite, peaks, extent, own) -> bool:
+    """True when this side is only the picture's edge, and the camera border is further in.
+
+    A webcam that touches the frame has its border on that edge. One that stops short has a
+    strong line of its own, with the game in between. The frame edge is offered as a side even
+    when nothing is drawn there, so without this check the box grows across the gap. How much
+    the gap moves depends on the encoder: a newer ffmpeg can leave that noise almost still, so
+    the check looks at the line, not at the movement."""
+    edge = float(extent)
+    if side not in (0.0, edge) or side in peaks:
+        return False
+    flush = max(3.0, EDGE_FLUSH * extent)
+    floor = max(8.0, 0.2 * own) if own else 8.0
+    best_pos, best_score = None, 0.0
+    for pos, score in peaks.items():
+        inside = (0.0 < pos < opposite) if side == 0.0 else (opposite < pos < edge)
+        if inside and score > best_score:
+            best_pos, best_score = pos, score
+    if best_pos is None or best_score < floor:
+        return False
+    return abs(side - best_pos) > flush
+
+
 def _local(vpeaks, hpeaks, still, light, edges):
     """Every rectangle the strong straight lines can make, that still looks like a camera.
 
@@ -220,6 +243,10 @@ def _local(vpeaks, hpeaks, still, light, edges):
                         continue       # a box needs two borders of its own, or it is just the frame
                     moving = _plausible(x0, y0, x1, y1, still, light, game)
                     if moving is None or not _has_borders((x0, y0, x1, y1), edges):
+                        continue
+                    own = min(score)
+                    if (_past_real_border(x0, x1, vs, W, own) or _past_real_border(x1, x0, vs, W, own)
+                            or _past_real_border(y0, y1, hs, H, own) or _past_real_border(y1, y0, hs, H, own)):
                         continue
                     key = (min(score), (x1 - x0) * (y1 - y0))
                     out.append({"key": key, "x": x0, "y": y0, "x1": x1, "y1": y1,

@@ -125,7 +125,7 @@ Nichts davon legt einen Bezahldienst an, postet ein Video oder schaltet einen ec
   - Kosten: keine
   - Server: nein
 
-- [x] **Facecam-Messung, die bei einem vollen Testlauf nicht von einem einzelnen Bild abhängt.** Erledigt auf diesem Branch. Eine Kamera mit Abstand zum Bildrand wird nicht mehr bis an den Rand verlängert. Die Kante wird aus mehreren Zeitpunkten gelesen. Die synthetischen Testbilder haben einen festen Rausch-Seed; die Facecam-Bilder zusätzlich einen Encoder-Thread. Die Prüfung „Größe“ und „Höhe“ bleibt bei einem Pixel, und ein eigener Fall verlangt, dass die Lücke unter der Kamera Spiel bleibt.
+- [x] **Facecam-Messung, die bei einem vollen Testlauf nicht von einem einzelnen Bild abhängt.** Erledigt auf diesem Branch. Eine Kamera mit Abstand zum Bildrand wird nicht mehr bis an den Rand verlängert. Die Kante wird aus mehreren Zeitpunkten gelesen, und ein Bildrand ohne eigene Linie zählt nicht als Kamerakante, wenn innen schon eine starke Kante liegt. Die synthetischen Testbilder haben einen festen Rausch-Seed; die Facecam-Bilder zusätzlich einen Encoder-Thread. Die Prüfung „Größe“ und „Höhe“ bleibt bei einem Pixel, und ein eigener Fall verlangt, dass die Lücke unter der Kamera Spiel bleibt.
   - Aufwand: klein
   - Kosten: keine
   - Server: nein
