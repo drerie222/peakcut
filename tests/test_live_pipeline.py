@@ -162,7 +162,8 @@ def build_stream(folder):
     mic = (0.08 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
     write_wav(folder / "programme.wav", programme, rate)
     write_wav(folder / "mic.wav", mic, rate)
-    video = f"nullsrc=s=640x360:r=8:d={SECONDS},noise=alls=26:allf=t,drawbox=x=0:y=325:w=640:h=5:color=white@0.35:t=fill"
+    # Fixed noise seed: the facecam edge must not depend on a fresh random draw.
+    video = f"nullsrc=s=640x360:r=8:d={SECONDS},noise=all_seed=7:alls=26:allf=t,drawbox=x=0:y=325:w=640:h=5:color=white@0.35:t=fill"
     graph = "[0:v][1:v]overlay=0:0[base];[base][2:v]overlay=x='40+mod(t*42,460)':y=284[v]"
     subprocess.run(
         ["ffmpeg", "-y", "-v", "error",

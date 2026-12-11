@@ -61,7 +61,9 @@ def _frames(path: str | Path, count: int = MAX_FRAMES) -> np.ndarray:
     raw = proc.stdout or b""
     size = W * H
     n = len(raw) // size
-    if n < 4:
+    # A killed or failed decode can leave a short tail. Whole frames only, and nothing at all
+    # when the read did not succeed: a partial picture must not be measured as a border.
+    if proc.returncode != 0 or n < 4:
         return np.zeros((0, H, W), dtype=np.uint8)
     return np.frombuffer(raw[:n * size], dtype=np.uint8).reshape(n, H, W)
 
@@ -172,7 +174,51 @@ def _plausible(x0, y0, x1, y1, still, light, game, share=STILL_SHARE):
         return None                    # a good part of it moves: the game is showing through
     if float(light[b:d, a:c].mean()) < 0.30 * float(light.mean()):
         return None                    # a black hole, not a picture
+    if _game_past_border(inside, game):
+        return None                    # one side is the game, past the webcam's own border
     return moving
+
+
+def _game_past_border(inside, game) -> bool:
+    """True when a strip along one side moves like the game while the middle sits still.
+
+    The frame's own edge is not a line in the picture, but it is offered as a side of a box.
+    A webcam that stops short of that edge would otherwise grow until it hits the frame, and
+    the game in the gap would be treated as part of the camera. The middle of a real camera
+    is the quiet part. A strip that moves like the game does not belong to it."""
+    height, width = inside.shape
+    band = max(2, min(height, width) // 8)
+    if height <= band * 2 + 1 or width <= band * 2 + 1:
+        return False
+    middle = float(np.median(inside[band:-band, band:-band]))
+    # Halfway from the quiet middle toward the game. Bleed on a real border stays nearer
+    # the middle; the game in the gap does not.
+    limit = middle + max(3.0, 0.45 * max(0.0, float(game) - middle))
+    strips = (inside[:band], inside[-band:], inside[:, :band], inside[:, -band:])
+    return any(float(np.median(strip)) > limit for strip in strips)
+
+
+def _past_real_border(side, opposite, peaks, extent, own) -> bool:
+    """True when this side is only the picture's edge, and the camera border is further in.
+
+    A webcam that touches the frame has its border on that edge. One that stops short has a
+    strong line of its own, with the game in between. The frame edge is offered as a side even
+    when nothing is drawn there, so without this check the box grows across the gap. How much
+    the gap moves depends on the encoder: a newer ffmpeg can leave that noise almost still, so
+    the check looks at the line, not at the movement."""
+    edge = float(extent)
+    if side not in (0.0, edge) or side in peaks:
+        return False
+    flush = max(3.0, EDGE_FLUSH * extent)
+    floor = max(8.0, 0.2 * own) if own else 8.0
+    best_pos, best_score = None, 0.0
+    for pos, score in peaks.items():
+        inside = (0.0 < pos < opposite) if side == 0.0 else (opposite < pos < edge)
+        if inside and score > best_score:
+            best_pos, best_score = pos, score
+    if best_pos is None or best_score < floor:
+        return False
+    return abs(side - best_pos) > flush
 
 
 def _local(vpeaks, hpeaks, still, light, edges):
@@ -197,6 +243,10 @@ def _local(vpeaks, hpeaks, still, light, edges):
                         continue       # a box needs two borders of its own, or it is just the frame
                     moving = _plausible(x0, y0, x1, y1, still, light, game)
                     if moving is None or not _has_borders((x0, y0, x1, y1), edges):
+                        continue
+                    own = min(score)
+                    if (_past_real_border(x0, x1, vs, W, own) or _past_real_border(x1, x0, vs, W, own)
+                            or _past_real_border(y0, y1, hs, H, own) or _past_real_border(y1, y0, hs, H, own)):
                         continue
                     key = (min(score), (x1 - x0) * (y1 - y0))
                     out.append({"key": key, "x": x0, "y": y0, "x1": x1, "y1": y1,
@@ -226,22 +276,43 @@ def _framing(best, candidates):
     return max(larger, key=lambda box: (box["x1"] - box["x"]) * (box["y1"] - box["y"]), default=best)
 
 
+def _gray_frame(path: str | Path, w: int, h: int, moment: float) -> np.ndarray | None:
+    """One full-size grey frame at `moment` seconds. A failed read is skipped, not guessed."""
+    try:
+        proc = subprocess.run(
+            ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, moment):.1f}", *load.ffmpeg_threads(),
+             "-i", str(path), "-filter_threads", "1", "-threads", "1", "-frames:v", "1",
+             "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+            capture_output=True, timeout=30)
+    except Exception:  # noqa: BLE001
+        return None
+    raw = proc.stdout or b""
+    if proc.returncode != 0 or len(raw) < w * h:
+        return None
+    return np.frombuffer(raw[:w * h], dtype=np.uint8).reshape(h, w).astype(np.float32)
+
+
 @load.serial_work
 def _full_frame(path: str | Path) -> np.ndarray | None:
-    """One grey frame at full size, from the middle of the video: where the borders are measured."""
+    """A full-size grey picture of the borders, taken from several moments.
+
+    One frame can put a bright line of the game next to the webcam and pull the box onto it.
+    The median of several moments keeps the line that is there every time and drops the rest.
+    The moments are spread through the video, with a seek to each one, so a long recording is
+    not decoded from the start."""
     w, h = _size(path)
     if not w or not h:
         return None
-    try:
-        raw = subprocess.run(
-            ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, _duration(path) / 2.0):.1f}", *load.ffmpeg_threads(),
-             "-i", str(path), "-filter_threads", "1", "-threads", "1", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
-            capture_output=True, timeout=120).stdout or b""
-    except Exception:  # noqa: BLE001
+    dur = _duration(path)
+    moments = [0.0] if dur <= 0 else [dur * (i + 1) / 6.0 for i in range(5)]
+    frames = []
+    for moment in moments:
+        frame = _gray_frame(path, w, h, moment)
+        if frame is not None:
+            frames.append(frame)
+    if not frames:
         return None
-    if len(raw) < w * h:
-        return None
-    return np.frombuffer(raw[:w * h], dtype=np.uint8).reshape(h, w).astype(np.float32)
+    return np.median(np.stack(frames, axis=0), axis=0)
 
 
 def _best(profile: np.ndarray, approx: float, span: float) -> float:
@@ -264,9 +335,11 @@ def _snap(path: str | Path, box, w: int, h: int, span: float = 0.0):
     a, b, c, d = (int(x0 * fw / W), int(y0 * fh / H), int(x1 * fw / W), int(y1 * fh / H))
     col = np.abs(np.diff(frame[b:d, :], axis=1)).sum(axis=0)
     row = np.abs(np.diff(frame[:, a:c], axis=0)).sum(axis=1)
-    # The small grid is a quarter of the picture, so a border found on it is a few pixels out; one the
-    # model proposed can be a good part of the frame out, which is what `span` is for.
-    spread = max(4.0, span * max(fw, fh), 1.5 * max(fw / W, fh / H))
+    # The small grid is coarse: the border it names can be two of its own pixels off, and each of
+    # those is several pixels in the full picture. A box the model proposed can be much further
+    # out, which is what `span` is for. The picture is the median of several moments, so a line
+    # that shows up in only one of them cannot win.
+    spread = max(4.0, span * max(fw, fh), 2.0 * max(fw / W, fh / H))
 
     def line(profile, approx, edge, extent):
         if abs(approx - edge) <= EDGE_FLUSH * extent:
