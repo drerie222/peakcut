@@ -82,6 +82,7 @@ def main() -> int:
                 ("the new-version notice", ["tests/test_updates.py"]),
                 ("a jump in loudness or chat", ["tests/test_spikes.py"]),
                 ("live chat on YouTube and Kick", ["tests/test_chatfeed.py"]),
+                ("chat reactions on a live stream", ["tests/test_reactions.py"]),
                 ("no limits by default", ["tests/test_limits.py"]),
                 ("captions never overlap, stuck clips, sentence endings", ["tests/test_stuck.py"]),
                 ("ad breaks and frozen screens", ["tests/test_static.py"]),

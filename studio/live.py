@@ -15,12 +15,25 @@ from urllib.parse import urlsplit
 
 import numpy as np
 
-from . import alerts, auth, brain, chatfeed, config, creators, ctx, entertainment, facecam, games, jobs, load, media, render, speaker, transcribe, usage
+from . import alerts, auth, brain, chatfeed, config, creators, ctx, entertainment, facecam, games, jobs, load, media, reactions, render, speaker, transcribe, usage
 
 log = logging.getLogger("peakcut.chat")
 
 # ":username!user@host PRIVMSG #channel :the message"
 _NICK = re.compile(r"(?m)^:([A-Za-z0-9_]{2,25})!")
+
+
+def _irc_body(text):
+    """The words of one Twitch line, only long enough to classify. The caller drops them."""
+    if not isinstance(text, str):
+        return ""
+    at = text.find(" PRIVMSG #")
+    if at < 0:
+        return ""
+    colon = text.find(" :", at)
+    if colon < 0:
+        return ""
+    return text[colon + 2:colon + 122]
 
 SESSIONS: dict = {}
 _start_lock = threading.Lock()
@@ -225,8 +238,11 @@ class Session:
         self.part = 0
         self.chat = collections.Counter()   # second -> messages
         self.chat_users = {}                 # second -> the people who talked, when it can be told
+        self.react = {}                      # second -> reaction label -> the people who sent one
+        self.waves = {}                      # second -> hash of a short repeated line -> the people who sent it
         self.chat_kept = 0                   # the second this was last pruned at
         self.chat_total = 0
+        self.last_jump = ""                  # the latest jump reason, labels only, shown on the live card
         self.chat_on = False
         self.chat_fault = ""      # short code when YouTube or Kick chat could not be read; empty when it is fine
         self._chat_fails = 0
@@ -697,18 +713,35 @@ class Session:
                 self.job["recording_quality"] = {"unavailable": True}
 
     # ---------------------------------------------------------------- chat
-    def _note_chat(self, person):
-        """Count one message, and the person when they can be told apart. The words are not kept."""
+    def _note_chat(self, person, reaction=""):
+        """Count one message, and the person when they can be told apart.
+
+        A reaction mark is a short label or the hash of a short repeated line. The words and the
+        display name are not kept. One person counts once per label, however many times they type it."""
         who = chatfeed.person_key(person)
+        kind, wave = reactions.keep_mark(reaction) if config.CHAT_REACTIONS else ("", "")
         with self.lock:
             second = int(self.samples / SR)
             self.chat[second] += 1
             self.chat_total += 1
             if who:
-                # how many different people, not how many messages: a wave of the same emote is not a crowd
+                # how many different people, not how many messages: one account repeating itself is not a crowd
                 self.chat_users.setdefault(second, set()).add(who)
+            bucket = who or reactions.ANON
+            if kind:
+                people = self.react.setdefault(second, {}).setdefault(kind, set())
+                if len(people) < reactions.MAX_PEOPLE:
+                    people.add(bucket)
+            if wave:
+                slot = self.waves.setdefault(second, {})
+                if wave in slot or len(slot) < reactions.MAX_KEYS:
+                    people = slot.setdefault(wave, set())
+                    if len(people) < reactions.MAX_PEOPLE:
+                        people.add(bucket)
             if second - self.chat_kept >= 60:
                 self.chat_kept = _trim_names(self.chat_users, second, self.chat_kept)
+                _trim_names(self.react, second, 0)
+                _trim_names(self.waves, second, 0)
                 old = second - CHAT_KEEP
                 for t in [t for t in self.chat if t < old]:
                     del self.chat[t]
@@ -740,8 +773,8 @@ class Session:
     def chat_stopped(self):
         return self.stop_flag.is_set() or self.ended
 
-    def chat_note(self, person):
-        self._note_chat(person)
+    def chat_note(self, person, reaction=""):
+        self._note_chat(person, reaction)
 
     def chat_wait(self, seconds):
         self.stop_flag.wait(seconds)
@@ -800,13 +833,23 @@ class Session:
                         if line.startswith(b"PING"):
                             s.sendall(b"PONG :tmi.twitch.tv\r\n")
                         elif b" PRIVMSG #" in line:
-                            who = _NICK.findall(line.decode("utf-8", "replace"))
-                            self._note_chat(who[0].lower() if who else "")
+                            self._irc_note(line)
                 s.close()
             except Exception:  # noqa: BLE001
                 pass
             self.chat_on = False
             self.stop_flag.wait(5)
+
+    def _irc_note(self, line):
+        """Count one Twitch chat line. The words are classified and then dropped."""
+        try:
+            text = line.decode("utf-8", "replace")
+        except Exception:  # noqa: BLE001 - a bad line is still one message, with no name
+            self._note_chat("")
+            return
+        who = _NICK.findall(text)
+        mark = reactions.classify(_irc_body(text)) if config.CHAT_REACTIONS else ("", "")
+        self._note_chat(who[0].lower() if who else "", mark if mark[0] or mark[1] else "")
 
     def chat_people(self):
         """Second -> how many different people were talking, where that is known.
@@ -938,9 +981,10 @@ class Session:
         return min(3.0, max(0.20, pct))
 
     def _watch_spikes(self):
-        """Always on. Keep a running average of loudness and chat over the last three minutes (leaving out the
-        last few seconds), and mark a moment when the last five seconds jump by the creator's percentage above
-        it. Nothing is sent yet: the AI gets that moment once its transcript is ready, with the half minute before it."""
+        """Always on. Keep a running average of loudness, chat and chat reactions over the last three minutes
+        (leaving out the last few seconds), and mark a moment when the recent stretch jumps by the creator's
+        percentage above it. A laugh, hype, shock, "clip it" or a repeated short line can do that without the
+        room getting louder. Nothing is sent yet: the moment is kept, with the half minute before it."""
         with self.lock:
             n = len(self.db)
             if n < 60:
@@ -952,6 +996,8 @@ class Session:
                 chat = [len(people.get(t, ())) for t in range(max(0, n - 190), n)]
             else:
                 chat = [self.chat.get(t, 0) for t in range(max(0, n - 190), n)] if (self.chat_on or self.chat_total) else None
+            react = {t: {k: set(v) for k, v in bucket.items()} for t, bucket in self.react.items()}
+            waves = {t: {k: set(v) for k, v in bucket.items()} for t, bucket in self.waves.items()}
         amp = 10 ** (db / 20)                       # loudness as plain level, so a percentage means something
         base, cur = float(amp[:-10].mean()), float(amp[-5:].mean())
         loud_jump = cur / max(base, 1e-6) - 1
@@ -965,13 +1011,37 @@ class Session:
             chat_now = sum(chat[-8:]) / 8          # chat is bursty, so look at a slightly longer stretch
             if chat_now >= max(1.5, chat_base * (1 + pct)):
                 why.append(f"chat +{round((chat_now / max(chat_base, 0.01) - 1) * 100)}%")
+        why.extend(self._reaction_lines(n, pct, react, waves))
         self.base = {"loud_db": round(20 * np.log10(max(base, 1e-6)), 1), "loud_now": round(loud_jump * 100),
                      "chat": round(chat_base, 2) if chat_base is not None else None,
                      "chat_now": round(chat_now, 2) if chat_now is not None else None, "pct": round(pct * 100)}
         if why and not self.spike and n - self.last_spike >= self.AUTO_GAP:
             self.spike = {"t": float(n - 3), "why": ", ".join(why)}
+            self.last_jump = self.spike["why"]
             self.last_spike = n
             self.spikes += 1
+
+    def _reaction_lines(self, n, pct, react, waves):
+        """Labels for a reaction burst that stands out from this channel's own last few minutes.
+
+        The same pause that follows a loudness jump applies later, because this only adds to that
+        jump's reason. Nothing here is the text of a message."""
+        if not config.CHAT_REACTIONS:
+            return []
+        start = max(0, n - 190)
+        now = n - reactions.WINDOW
+        lines = []
+        for kind in reactions.KINDS:
+            current = reactions.window_count(react, now, n, kind)
+            baseline = reactions.mean_windows(
+                react, start, now, lambda buckets, a, b, kind=kind: reactions.window_count(buckets, a, b, kind))
+            if reactions.above_baseline(current, baseline, pct, reactions.FLOOR[kind]):
+                lines.append(reactions.reason(kind, current, baseline))
+        current = reactions.wave_count(waves, now, n)
+        baseline = reactions.mean_windows(waves, start, now, reactions.wave_count)
+        if reactions.above_baseline(current, baseline, pct, reactions.FLOOR["wave"]):
+            lines.append(reactions.reason("wave", current, baseline))
+        return lines
 
     def _ai_check(self, window=None, why=None):
         """Judge 1 reads only the words. If it finds a moment, judge 2 reads only the loudness and chat activity
@@ -1319,6 +1389,7 @@ class Session:
                       "lines": [l["text"] for l in lines], "level": [round(x) for x in self.db[-60:]],
                       "chat": [self.chat.get(t, 0) for t in range(max(0, sec - 60), sec)] if self.chat_on or self.chat_total else None,
                       "chat_fault": self.chat_fault or None,
+                      "jump": self.last_jump or None,
                       "checks": self.checks, "skipped": self.skipped, "tokens": self.tokens, "words": len(self.words),
                       "rejected": self.rejected, "verdicts": list(reversed(self.verdicts)),
                       "every_min": int(self.settings.get("ai_every_min", 3)) or 3,
@@ -1348,7 +1419,7 @@ class Session:
                 if not self.user_stopped:
                     self._manual_step()
                 # Three ways the AI is asked: on the creator's schedule (every N minutes), and always, when the
-                # stream suddenly gets louder or chat busier, or when someone says "clip".
+                # stream suddenly gets louder, the chat gets busier or reacts, or when someone says "clip".
                 every = int(self.settings.get("ai_every_min", 3)) or 3
                 watch = self.job.get("watch_broadcast")
                 before, after = (self.WATCH_BEFORE, self.WATCH_AFTER) if watch else (self.AUTO_BEFORE, self.AUTO_AFTER)
