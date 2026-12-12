@@ -3,7 +3,8 @@
 Twitch chat arrives over IRC. YouTube and Kick do not offer that. What they do offer, with no
 developer account and no login, is the feed their own watch page already uses: YouTube's public
 live-chat continuation, and Kick's public guest websocket. This module reads those two feeds and
-reports one person per message. It does not keep the message, the display name, or a recording of
+reports one person per message, and a short reaction label when the line is a laugh, a hype,
+a shock or a request to clip. It does not keep the message, the display name, or a recording of
 the chat.
 
 Both feeds are unofficial. They can change, refuse the connection, or come back in a shape this
@@ -25,6 +26,8 @@ import time
 from urllib.parse import quote, urlsplit
 
 import httpx
+
+from . import config, reactions
 
 _CODE = re.compile(r"[a-z0-9_]{3,32}")
 _PERSON = re.compile(r"[a-z0-9_.:-]{1,64}")
@@ -282,14 +285,55 @@ def _author_key(renderer):
     return person_key(renderer.get("authorExternalChannelId"))
 
 
-def youtube_people(payload):
-    """(person ids, next continuation, seconds to wait). The words of each message are ignored."""
+def _plain_message(renderer):
+    """The words of one YouTube message, only long enough to classify. Not returned to the caller."""
+    message = renderer.get("message") if isinstance(renderer, dict) else None
+    if not isinstance(message, dict):
+        return ""
+    if isinstance(message.get("simpleText"), str):
+        return message["simpleText"][:120]
+    runs = message.get("runs")
+    if not isinstance(runs, list):
+        return ""
+    parts = []
+    size = 0
+    for run in runs[:30]:
+        if not isinstance(run, dict):
+            continue
+        piece = run.get("text") if isinstance(run.get("text"), str) else ""
+        if not piece:
+            emoji = run.get("emoji") if isinstance(run.get("emoji"), dict) else {}
+            piece = emoji.get("emojiId") if isinstance(emoji.get("emojiId"), str) else ""
+            if not piece:
+                shortcuts = emoji.get("shortcuts")
+                if isinstance(shortcuts, list) and shortcuts and isinstance(shortcuts[0], str):
+                    piece = shortcuts[0].strip(":")
+        if not piece:
+            continue
+        parts.append(piece)
+        size += len(piece)
+        if size >= 120:
+            break
+    return " ".join(parts)[:120]
+
+
+def _reaction_mark(text):
+    if not config.CHAT_REACTIONS or not text:
+        return ""
+    kind, wave = reactions.classify(text)
+    return (kind, wave) if kind or wave else ""
+
+
+def youtube_notes(payload):
+    """(rows, next continuation, seconds to wait). Each row is a person id and a reaction mark.
+
+    The mark is a short label or nothing. The message and the display name are not in the row."""
     if not isinstance(payload, dict):
         raise ChatFault("format")
     live = (payload.get("continuationContents") or {}).get("liveChatContinuation")
     if not isinstance(live, dict):
         raise ChatFault("format")
-    people = []
+    notes = []
     for action in (live.get("actions") or [])[:500]:
         if not isinstance(action, dict) or "replayChatItemAction" in action:
             continue
@@ -299,7 +343,8 @@ def youtube_people(payload):
         for name in _SAID:
             renderer = item.get(name)
             if isinstance(renderer, dict):
-                people.append(_author_key(renderer))
+                mark = _reaction_mark(_plain_message(renderer)) if config.CHAT_REACTIONS else ""
+                notes.append((_author_key(renderer), mark))
                 break
     chosen = ""
     timeout_ms = 5000
@@ -319,7 +364,13 @@ def youtube_people(payload):
             break
     if not chosen or len(chosen) > _TOKEN_LIMIT:
         raise ChatFault("missing" if not chosen else "format")
-    return people, chosen, poll_wait(timeout_ms)
+    return notes, chosen, poll_wait(timeout_ms)
+
+
+def youtube_people(payload):
+    """(person ids, next continuation, seconds to wait). The words of each message are ignored."""
+    notes, nxt, pause = youtube_notes(payload)
+    return [person for person, _mark in notes], nxt, pause
 
 
 def kick_slug(url):
@@ -381,12 +432,12 @@ def kick_token(payload):
     return token
 
 
-def kick_frame_people(text):
-    """Person ids from one Centrifugo frame, and a label for what else the frame was.
+def kick_frame_notes(text):
+    """Rows of (person id, reaction mark) from one Centrifugo frame, and a label for what else it was.
 
     The label is ping, connect, subscribe, chat or other. The message text is never returned.
     """
-    people = []
+    notes = []
     kinds = []
     for line in (text or "").split("\n"):
         line = line.strip()
@@ -427,9 +478,19 @@ def kick_frame_people(text):
         if not isinstance(raw, dict):
             continue
         sender = raw.get("sender") if isinstance(raw.get("sender"), dict) else {}
-        people.append(person_key(sender.get("id")))
+        content = raw.get("content") if isinstance(raw.get("content"), str) else ""
+        notes.append((person_key(sender.get("id")), _reaction_mark(content[:120])))
         kinds.append("chat")
-    return people, kinds
+    return notes, kinds
+
+
+def kick_frame_people(text):
+    """Person ids from one Centrifugo frame, and a label for what else the frame was.
+
+    The label is ping, connect, subscribe, chat or other. The message text is never returned.
+    """
+    notes, kinds = kick_frame_notes(text)
+    return [person for person, _mark in notes], kinds
 
 
 def _http_fault(status):
@@ -537,9 +598,9 @@ def _youtube_session(url, sink, request):
                                        "clientVersion": boot["version"]}},
                 "continuation": continuation}
         _, raw = request("POST", endpoint, body, {**headers, "Content-Type": "application/json"})
-        people, continuation, pause = youtube_people(_loads(raw, _POLL_LIMIT))
-        for person in people:
-            sink.chat_note(person)
+        notes, continuation, pause = youtube_notes(_loads(raw, _POLL_LIMIT))
+        for person, mark in notes:
+            sink.chat_note(person, mark)
         sink.chat_ready()
         sink.chat_wait(pause)
 
@@ -605,17 +666,17 @@ def _kick_talk(sock, token, room, sink):
                 raise ChatFault("timeout")
             continue
         empty_at = 0.0
-        people, kinds = kick_frame_people(text)
+        notes, kinds = kick_frame_notes(text)
         if "ping" in kinds:
             sock.send_text("{}")
         if "connect" in kinds and not subscribed:
             sock.send_text(json.dumps({"id": 2, "subscribe": {"channel": f"chatrooms.{room}.v2"}}))
-        if "connect" in kinds or "subscribe" in kinds or "ping" in kinds or people:
+        if "connect" in kinds or "subscribe" in kinds or "ping" in kinds or notes:
             subscribed = subscribed or "subscribe" in kinds
             deadline = now + _QUIET_SECONDS
-        for person in people:
-            sink.chat_note(person)
-        if subscribed or people:
+        for person, mark in notes:
+            sink.chat_note(person, mark)
+        if subscribed or notes:
             sink.chat_ready()
         if not subscribed and now > deadline:
             raise ChatFault("timeout")

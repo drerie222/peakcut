@@ -11,7 +11,7 @@ const creator = { id:"c1", name:"Fixture", channel:"https://www.youtube.com/@Fix
 const job = { id:"job1", kind:"live", status:"live", title:"Night race", stage:"Recording", created:1,
   creator:"c1", uploader:"Fixture", source:{ name:"Night race", type:"url", url:"https://www.youtube.com/@Fixture" },
   clips:[], live:{ elapsed:30, buffer_sec:60, lines:[], level:[-40, -32], chat:[0, 1, 4, 2], checks:1,
-    chat_fault:"youtube_timeout", verdicts:[], every_min:3, pending_clips:0, words:0 } };
+    chat_fault:"youtube_timeout", jump:"Chat-Lachen", verdicts:[], every_min:3, pending_clips:0, words:0 } };
 
 (async () => {
   const browser = await chromium.launch({ executablePath:process.env.CHROMIUM_PATH || undefined, args:["--no-sandbox"] });
@@ -44,6 +44,7 @@ const job = { id:"job1", kind:"live", status:"live", title:"Night race", stage:"
     await page.locator("#live").getByText("Chat messages per second").waitFor();
     const card = await page.locator("#live").innerText();
     assert.match(card, /Loudness still counts/);
+    assert.match(card, /Jump: Chat-Lachen/);
     assert.equal(card.includes(secret), false);
     assert.equal(await page.locator("#live .spark.chat i").count(), 4);
     fault = "";
@@ -51,6 +52,7 @@ const job = { id:"job1", kind:"live", status:"live", title:"Night race", stage:"
     await page.reload({ waitUntil:"domcontentloaded" });
     await page.locator("#live").getByText("Chat messages per second").waitFor();
     assert.equal(await page.locator("#live").getByText("Chat is paused").count(), 0);
+    assert.match(await page.locator("#live").innerText(), /Jump: Chat-Lachen/);
     assert.equal((await page.locator("#live").innerText()).includes(secret), false);
     console.log("The live card names a chat fault and does not show message text.");
   } finally {

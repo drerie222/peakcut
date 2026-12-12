@@ -478,8 +478,8 @@ frames += [kick_message(i) for i in range(16)]
 sock = KickSock(frames, kick)
 original = kick.chat_note
 
-def note(person):
-    original(person)
+def note(person, reaction=""):
+    original(person, reaction)
     if kick.chat_total >= 16:
         kick.stop_flag.set()
 

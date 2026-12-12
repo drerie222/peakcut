@@ -47,9 +47,9 @@ even when a stream's title says nothing.
 
 ## 2. The crowd is counted as people
 
-Twitch lets one person send fifty messages in a second. A wave of the same
-emote is not a crowd getting excited, but it looked exactly like one to a
-counter.
+Twitch lets one person send fifty messages in a second. That one account is
+not a crowd. Several people pasting the same short line is a different sign:
+the watcher reads that kind of line, and it can open a moment on its own.
 
 The chat reader now keeps the names as well as the count
 (`studio/live.py`, `_chat`), and the two places that ask "did the chat react?"
@@ -58,7 +58,13 @@ use people instead of messages:
 - the spike watcher (`_watch_spikes`): when the names can be read, the jump is
   counted in different people, so one person repeating an emote is not a crowd.
   How big that jump has to be is the creator's "jump that starts a check"
-  percentage (60, the usual setting, means 60% above the last few minutes);
+  percentage (60, the usual setting, means 60% above the last few minutes).
+  The same watcher also reads the kind of line, on this machine: a laugh, hype,
+  shock, a "clip it", or several people pasting the same short line. That can
+  open a moment even when the room is not louder and not simply busier. It is
+  compared with this channel's own recent chat, so a room that is always full
+  of emotes does not stay triggered. The words are not kept.
+  `PEAKCUT_CHAT_REACTIONS=0` turns that reading off and leaves the people count;
 - the reaction judge (`judge_signals`): it is shown how many *people* were
   talking in each slice, so a bot storm does not look like a crowd.
 
@@ -239,8 +245,9 @@ saved voice print for that channel, and only for stretches long enough to tell t
 The live mix stays the soundtrack. Buffer drafts require a
 quality check on the finished video. [Before-and-after examples and setup](docs/CLIP_QUALITY.md)
 
-Live access depends on each platform's public endpoints and yt-dlp support. Chat reactions are read on Twitch,
-and on YouTube and Kick from the public watch-page feed described above. If that feed fails, loudness is still
+Live access depends on each platform's public endpoints and yt-dlp support. Chat is read on Twitch,
+and on YouTube and Kick from the public watch-page feed described above. Laughs, hype, shock and
+"clip it" in that chat can open a moment without a loudness jump. If that feed fails, loudness is still
 used. Gameplay recordings can also send a quiet stretch to the same vision model: a local check skips a
 still picture, and a moving one is reviewed at most six times an hour by default (`PEAKCUT_QUIET_REVIEWS_PER_HOUR`).
 Sampled frames can still miss short action between those windows. The preset

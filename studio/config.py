@@ -334,6 +334,9 @@ GAMING_TRIGGERS = env("PEAKCUT_GAMING_TRIGGERS", "1") != "0"
 # picture windows working. On by default because a failure only costs a short wait, not the recording.
 YOUTUBE_CHAT = env("PEAKCUT_YOUTUBE_CHAT", "1") != "0"
 KICK_CHAT = env("PEAKCUT_KICK_CHAT", "1") != "0"
+# Laughs, hype, shock and "clip it" in the chat already being read. Counted locally, against this
+# channel's own recent level. The words are not kept. 0 leaves the old people-per-second count only.
+CHAT_REACTIONS = env("PEAKCUT_CHAT_REACTIONS", "1") != "0"
 # Newly published videos and past broadcasts of watchlist channels, not only live streams.
 # 0 turns that pass off. A live recording still comes first, and nothing is posted on its own.
 VOD_WATCH = env("PEAKCUT_VOD_WATCH", "1") != "0"

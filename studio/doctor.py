@@ -1093,6 +1093,23 @@ def check_vod(report, env, *, server):
     report.ok("vod", "Videos", f"{state} Rückblick {look}.{caps} Es wird nichts heruntergeladen.")
 
 
+def check_reactions(report, env):
+    """The local chat-reaction switch. Only 0 turns it off. The message text is never sent anywhere."""
+    flag = _switch(env, "PEAKCUT_CHAT_REACTIONS")
+    if flag is not None and flag not in {"0", "1"}:
+        report.warn("reactions", "Chat",
+                    "PEAKCUT_CHAT_REACTIONS ist weder 0 noch 1. Nur genau 0 schaltet die Reaktionserkennung aus. "
+                    "Jeder andere Wert lässt sie an. Der Nachrichtentext wird dabei nicht gespeichert.")
+        return
+    if flag == "0":
+        report.ok("reactions", "Chat",
+                  "Chat-Reaktionen sind aus. Gezählt wird weiter, wie viele Personen schreiben, nicht was sie schreiben.")
+        return
+    report.ok("reactions", "Chat",
+              "Chat-Reaktionen sind an. Ein Ausschlag gegen die eigene Grundlinie kann einen Moment öffnen. "
+              "Der Text und die Namen werden nicht gespeichert. 0 schaltet es aus.")
+
+
 def check_env_file(report, root, *, hetzner, container):
     path = Path(root) / ".env"
     if not path.exists():
@@ -1128,6 +1145,7 @@ def collect(env, *, root, hetzner=False, container=False, probe=False, disk=None
     check_disk(report, env, path, usage, server=server, assume_gb=assume)
     check_retention(report, env, server=server)
     check_vod(report, env, server=server)
+    check_reactions(report, env)
     check_accounts(report, env, server=server)
     check_drafts(report, env, server=server)
     check_proxy(report, env, server=server)
