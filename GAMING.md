@@ -87,6 +87,15 @@ recording keeps using loudness and the quiet picture windows, exactly as it
 did when those feeds were not read. `PEAKCUT_YOUTUBE_CHAT=0` or
 `PEAKCUT_KICK_CHAT=0` turns that platform's reader off. The default is on.
 
+A finished Twitch VOD or a YouTube livestream recording can still expose that
+same public chat. PeakCut reads it once while picking moments, with no key and
+no login, and keeps the same two signals: how busy the chat was, and the same
+reaction labels, measured against that video's own baseline. The words are not
+stored. Loudness is already part of that pick and is not measured a second time.
+If the replay is missing, refused or cut short (including HTTP 429, which stops
+the read), the pick continues without it. `PEAKCUT_VOD_CHAT=0` turns the replay
+off. Kick has no replay reader here.
+
 ## 3. The facecam is found, and the game fills the screen
 
 A gaming stream is a 16:9 game with a small webcam picture in one corner. PeakCut's

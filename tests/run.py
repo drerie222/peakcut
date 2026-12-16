@@ -83,6 +83,7 @@ def main() -> int:
                 ("a jump in loudness or chat", ["tests/test_spikes.py"]),
                 ("live chat on YouTube and Kick", ["tests/test_chatfeed.py"]),
                 ("chat reactions on a live stream", ["tests/test_reactions.py"]),
+                ("chat replay on a past broadcast", ["tests/test_replay.py"]),
                 ("no limits by default", ["tests/test_limits.py"]),
                 ("captions never overlap, stuck clips, sentence endings", ["tests/test_stuck.py"]),
                 ("ad breaks and frozen screens", ["tests/test_static.py"]),

@@ -969,16 +969,7 @@ class Session:
         The creator setting auto_jump_pct is that number in percent (60, the usual one, is the same as
         JUMP). A missing or unusable value keeps the built-in 60 percent. Saved values are already kept
         between 20 and 300; the same bounds are applied here so a hand-edited file cannot go outside them."""
-        raw = self.settings.get("auto_jump_pct")
-        if raw is None or raw == "":
-            return self.JUMP
-        try:
-            pct = float(raw) / 100.0
-        except (TypeError, ValueError):
-            return self.JUMP
-        if pct != pct:                                # NaN
-            return self.JUMP
-        return min(3.0, max(0.20, pct))
+        return reactions.jump_fraction(self.settings.get("auto_jump_pct"), self.JUMP)
 
     def _watch_spikes(self):
         """Always on. Keep a running average of loudness, chat and chat reactions over the last three minutes
@@ -1007,10 +998,10 @@ class Session:
             why.append(f"loudness +{round(loud_jump * 100)}%")
         chat_base = chat_now = None
         if chat is not None:
-            chat_base = sum(chat[:-10]) / max(1, len(chat) - 10)
-            chat_now = sum(chat[-8:]) / 8          # chat is bursty, so look at a slightly longer stretch
-            if chat_now >= max(1.5, chat_base * (1 + pct)):
-                why.append(f"chat +{round((chat_now / max(chat_base, 0.01) - 1) * 100)}%")
+            chat_base, chat_now = reactions.rate_levels(chat)
+            rate = reactions.rate_line(chat, pct)
+            if rate:
+                why.append(rate)
         why.extend(self._reaction_lines(n, pct, react, waves))
         self.base = {"loud_db": round(20 * np.log10(max(base, 1e-6)), 1), "loud_now": round(loud_jump * 100),
                      "chat": round(chat_base, 2) if chat_base is not None else None,
@@ -1026,22 +1017,7 @@ class Session:
 
         The same pause that follows a loudness jump applies later, because this only adds to that
         jump's reason. Nothing here is the text of a message."""
-        if not config.CHAT_REACTIONS:
-            return []
-        start = max(0, n - 190)
-        now = n - reactions.WINDOW
-        lines = []
-        for kind in reactions.KINDS:
-            current = reactions.window_count(react, now, n, kind)
-            baseline = reactions.mean_windows(
-                react, start, now, lambda buckets, a, b, kind=kind: reactions.window_count(buckets, a, b, kind))
-            if reactions.above_baseline(current, baseline, pct, reactions.FLOOR[kind]):
-                lines.append(reactions.reason(kind, current, baseline))
-        current = reactions.wave_count(waves, now, n)
-        baseline = reactions.mean_windows(waves, start, now, reactions.wave_count)
-        if reactions.above_baseline(current, baseline, pct, reactions.FLOOR["wave"]):
-            lines.append(reactions.reason("wave", current, baseline))
-        return lines
+        return reactions.reaction_lines(react, waves, n, pct, enabled=config.CHAT_REACTIONS)
 
     def _ai_check(self, window=None, why=None):
         """Judge 1 reads only the words. If it finds a moment, judge 2 reads only the loudness and chat activity
