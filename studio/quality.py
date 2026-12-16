@@ -160,6 +160,8 @@ def review(path, clip, version, *, gameplay=False, source_issue=None):
 def gameplay_issue(path, clip, offset):
     if clip.get("evidence") == "audio_only":
         return "Only a sound spike was detected. This highlight needs visual confirmation."
+    if clip.get("evidence") == "chat":
+        return "Only a chat replay spike was detected. This highlight needs visual confirmation."
     if clip.get("score", 0) and clip.get("score", 0) < clip.get("quality_min_score", 65):
         return "The highlight score is below the review threshold."
     if (clip.get("score", 0) and clip.get("evidence") not in ("visual", "isolated_mic")

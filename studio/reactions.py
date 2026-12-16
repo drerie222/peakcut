@@ -183,6 +183,164 @@ def mean_windows(buckets, start, end, measure, width=WINDOW):
     return total / count if count else 0.0
 
 
+# How far back the live watcher looks, and how a busy second is compared with the minutes before it.
+# A VOD uses these same numbers against that video's own chat, not a second formula.
+LOOKBACK = 190
+RATE_FLOOR = 1.5
+
+
+def jump_fraction(raw, default=0.6):
+    """How much busier than the recent average counts as a jump. 0.6 means 60 percent.
+
+    `raw` is the creator setting in percent. A missing or unusable value keeps `default`.
+    Saved values sit between 20 and 300; the same bounds apply here."""
+    if raw is None or raw == "":
+        return default
+    try:
+        pct = float(raw) / 100.0
+    except (TypeError, ValueError):
+        return default
+    if pct != pct:  # NaN
+        return default
+    return min(3.0, max(0.20, pct))
+
+
+def rate_levels(series):
+    """(baseline, recent) people or messages per second.
+
+    The last 10 seconds stay out of the baseline. The last 8 seconds are the burst.
+    `series` is oldest first and ends at the current second. Empty means there is no chat."""
+    if not series:
+        return None, None
+    base = sum(series[:-10]) / max(1, len(series) - 10)
+    now = sum(series[-8:]) / 8
+    return base, now
+
+
+def rate_line(series, pct):
+    """The chat-rate reason, or nothing. Same comparison the live watcher uses."""
+    base, now = rate_levels(series)
+    if base is None or now is None:
+        return ""
+    try:
+        bar = max(RATE_FLOOR, float(base) * (1 + float(pct)))
+    except (TypeError, ValueError):
+        return ""
+    if bar != bar or now < bar:  # NaN, or not a jump
+        return ""
+    return f"chat +{round((now / max(base, 0.01) - 1) * 100)}%"
+
+
+def reaction_lines(react, waves, n, pct, *, enabled=True, origin=0):
+    """Labels for a reaction burst that stands out from the recent baseline.
+
+    `origin` is the first second that belongs to this recording. Seconds before it are not
+    part of the baseline, so a replay that starts mid-video is not compared with empty time.
+    Nothing here is the text of a message."""
+    if not enabled:
+        return []
+    start = max(int(origin), n - LOOKBACK)
+    now = n - WINDOW
+    lines = []
+    for kind in KINDS:
+        current = window_count(react, now, n, kind)
+        baseline = mean_windows(
+            react, start, now, lambda buckets, a, b, kind=kind: window_count(buckets, a, b, kind))
+        if above_baseline(current, baseline, pct, FLOOR[kind]):
+            lines.append(reason(kind, current, baseline))
+    current = wave_count(waves, now, n)
+    baseline = mean_windows(waves, start, now, wave_count)
+    if above_baseline(current, baseline, pct, FLOOR["wave"]):
+        lines.append(reason("wave", current, baseline))
+    return lines
+
+
+_RATE_PART = re.compile(r"chat \+\d{1,6}%")
+_PERCENT = re.compile(r"\+\d{1,6}%")
+
+
+def _known_part(part):
+    if _RATE_PART.fullmatch(part):
+        return True
+    for name in LABELS.values():
+        if part == name:
+            return True
+        prefix = name + " "
+        if part.startswith(prefix) and _PERCENT.fullmatch(part[len(prefix):]):
+            return True
+    return False
+
+
+def safe_why(why):
+    """Keep only a rate line and the known reaction labels. Anything else, including a message, is dropped."""
+    if not isinstance(why, str) or not why:
+        return ""
+    kept = []
+    for part in why.split(","):
+        part = " ".join(part.split())
+        if part and part not in kept and _known_part(part):
+            kept.append(part)
+    return ", ".join(kept)
+
+
+def spikes(counts, react, waves, pct, *, gap=60, enabled=True, begin=0, until=None):
+    """Moments where this recording's own chat jumps, using the live watcher's windows.
+
+    `counts` maps a second to how many different people spoke, or to messages when no id exists.
+    A moment is at least `gap` seconds after the previous one. The list is short: one entry per
+    moment, with a reason and no message text. The scan stops just after the last counted second.
+    """
+    counts = counts or {}
+    react = react or {}
+    waves = waves or {}
+    last_event = 0
+    for bucket in (counts, react, waves):
+        if bucket:
+            last_event = max(last_event, max(bucket))
+    try:
+        origin = max(0, int(begin))
+    except (TypeError, ValueError):
+        origin = 0
+    end = last_event + 1
+    if until:
+        try:
+            end = min(end, int(until) + 1)
+        except (TypeError, ValueError):
+            pass
+    if end < origin + 60:
+        return []
+    try:
+        pct = float(pct)
+    except (TypeError, ValueError):
+        pct = 0.6
+    if pct != pct:
+        pct = 0.6
+    found = []
+    previous = -10 ** 9
+    for n in range(origin + 60, end + 1):
+        if n - previous < gap:
+            continue
+        # A quiet stretch cannot be a jump. Skip it instead of walking the whole baseline again.
+        if not any(counts.get(t) or react.get(t) or waves.get(t) for t in range(max(origin, n - WINDOW), n)):
+            continue
+        lo = max(origin, n - LOOKBACK)
+        series = [counts.get(t, 0) for t in range(lo, n)]
+        why = []
+        rate = rate_line(series, pct)
+        if rate:
+            why.append(rate)
+        why.extend(reaction_lines(react, waves, n, pct, enabled=enabled, origin=origin))
+        if why:
+            found.append({
+                "t": float(n - 3),
+                "start": float(max(origin, n - WINDOW)),
+                "end": float(n),
+                "why": ", ".join(why),
+            })
+            previous = n
+    return found
+
+
 def above_baseline(current, baseline, pct, floor):
     """True when this window jumps above the channel's own recent level.
 

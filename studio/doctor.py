@@ -1057,7 +1057,8 @@ def check_vod(report, env, *, server):
     for name, label in (("PEAKCUT_VOD_WATCH", "neue Videos und VODs"),
                         ("PEAKCUT_YOUTUBE_VOD", "YouTube"),
                         ("PEAKCUT_TWITCH_VOD", "Twitch"),
-                        ("PEAKCUT_KICK_VOD", "Kick")):
+                        ("PEAKCUT_KICK_VOD", "Kick"),
+                        ("PEAKCUT_VOD_CHAT", "den Chat vergangener Sendungen")):
         flag = _switch(env, name)
         if flag is not None and flag not in {"0", "1"}:
             report.warn("vod", "Videos",

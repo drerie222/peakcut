@@ -7,7 +7,7 @@ import time
 
 import numpy as np
 
-from . import ai, ai_limits, config, games, usage, roman
+from . import ai, ai_limits, config, games, reactions, usage, roman
 
 WINDOW_SEC, OVERLAP_SEC = 15 * 60, 60
 
@@ -34,7 +34,8 @@ SCHEMA = {
 HEAD = """You are a clip scout for short-form gaming and streaming videos (YouTube Shorts, Reels, TikTok).
 Below is a timestamped transcript of part of a video. Each line starts with [seconds]. Lines marked (LOUD)
 are where the audio got much louder than usual: shouting, laughing, sudden action. Lines marked (CHAT)
-are where the live chat suddenly got much busier, which usually means viewers reacted to something.
+are where this video's own chat got much busier than its baseline. A name after CHAT (Chat-Lachen,
+Chat-Hype, Chat-Schock, Chat-Clip, Chat-Welle) is the kind of reaction. Those marks are counts, not quotes.
 
 Video title: {title}
 Channel: {uploader}
@@ -107,8 +108,21 @@ def _num(v, default=0.0):
     return f if math.isfinite(f) else default
 
 
+_CHAT_NAMES = frozenset(reactions.LABELS.values())
+
+
+def _chat_prefix(line):
+    """(CHAT) or (CHAT Chat-Lachen). Only a known label is allowed through. A message is not."""
+    if not line.get("chat"):
+        return ""
+    names = [part for part in str(line.get("chat_label") or "").split() if part in _CHAT_NAMES]
+    if names:
+        return "(CHAT " + " ".join(names) + ") "
+    return "(CHAT) "
+
+
 def _fmt(lines):
-    return "\n".join(f"[{l['s']:.1f}] {'(LOUD) ' if l['loud'] else ''}{'(CHAT) ' if l.get('chat') else ''}{_safe(l['text'], 2000)}"
+    return "\n".join(f"[{l['s']:.1f}] {'(LOUD) ' if l['loud'] else ''}{_chat_prefix(l)}{_safe(l['text'], 2000)}"
                      for l in lines)
 
 
@@ -155,8 +169,15 @@ def make_lines(words, loud=None, chat=None):
             if loud is not None and len(loud):
                 seg = loud[int(s): int(e) + 1]
                 is_loud = bool(len(seg) and seg.max() > 1.5)
+            tag = ""
+            if chat:
+                got = chat(s, e)
+                if got is True:
+                    tag = "CHAT"
+                elif isinstance(got, str):
+                    tag = got
             lines.append({"s": s, "e": e, "text": " ".join(w["w"] for w in cur), "loud": is_loud,
-                          "chat": bool(chat and chat(s, e))})
+                          "chat": bool(tag), "chat_label": "" if tag == "CHAT" else tag})
             cur.clear()
 
     for w in words:
@@ -259,8 +280,55 @@ def fallback_by_loudness(db, words, n, max_len, duration):
     return picks
 
 
-def gameplay_candidates(db, duration, count, min_len, max_len):
-    """Suggest review windows from distinct, prominent audio peaks without interpreting the voices."""
+def _clean_marks(marks):
+    """Spike times and safe reasons only. A bad entry is ignored, and a message cannot ride along."""
+    out = []
+    for mark in marks or []:
+        if not isinstance(mark, dict):
+            continue
+        try:
+            at = float(mark.get("t"))
+            start = float(mark.get("start", at))
+            end = float(mark.get("end", at))
+        except (TypeError, ValueError):
+            continue
+        if not all(math.isfinite(x) for x in (at, start, end)):
+            continue
+        why = reactions.safe_why(mark.get("why"))
+        if why:
+            out.append({"t": at, "start": start, "end": end, "why": why})
+    return out
+
+
+def _chat_tag(marks, start, end):
+    """The reaction names that overlap this line, or CHAT when only the rate jumped."""
+    names = []
+    rate = False
+    for mark in marks:
+        if end < mark["start"] or start > mark["end"]:
+            continue
+        why = mark["why"]
+        if "chat +" in why:
+            rate = True
+        for name in _CHAT_NAMES:
+            if name in why and name not in names:
+                names.append(name)
+    if names:
+        return " ".join(names)
+    return "CHAT" if rate else ""
+
+
+def _window_around(second, duration, min_len, max_len):
+    length = min(duration, max_len, max(min_len, 35))
+    start = min(max(0.0, duration - length), max(0.0, float(second) - length * 0.55))
+    return start, start + length
+
+
+def gameplay_candidates(db, duration, count, min_len, max_len, chat_marks=None):
+    """Suggest review windows from distinct audio peaks, and from chat spikes the audio did not already cover.
+
+    Loudness is unchanged. A chat spike inside a loud window is noted on that window. A chat spike
+    elsewhere becomes its own window. The words of the chat are not an input."""
     if duration < min_len or len(db) < 3:
         return []
     scores = loud_zscore(db)
@@ -278,6 +346,20 @@ def gameplay_candidates(db, duration, count, min_len, max_len):
                           evidence="audio_only", peak_sec=float(sec)))
         if len(found) >= count:
             break
+    for mark in _clean_marks(chat_marks):
+        covered = next((clip for clip in found if clip["start"] <= mark["t"] <= clip["end"]), None)
+        if covered:
+            if mark["why"] not in covered["reason"]:
+                covered["reason"] = (covered["reason"] + " " + mark["why"])[:200]
+            continue
+        if len(found) >= count:
+            continue
+        start, end = _window_around(mark["t"], duration, min_len, max_len)
+        if _overlaps(start, end, found):
+            continue
+        peak = min(max(mark["t"], start), end)
+        found.append(dict(_tidy({"title": "Chat moment", "score": 50, "reason": mark["why"]}, start, end),
+                          evidence="chat", peak_sec=float(peak)))
     return sorted(found, key=lambda clip: clip["start"])
 
 
@@ -290,9 +372,42 @@ def _game_rules(game):
     return GAME_RULES.format(game=_safe(games.name_of(game) or str(game), 40), tags=tags)
 
 
-def find_clips(words, db, duration, title="", uploader="", max_clips=6, min_len=15, max_len=60, log=print, game=None):
+def _chat_fallback(found, marks, words, n, max_len, duration):
+    """Note a chat spike on a loudness window that already covers it, or add a window of its own.
+
+    A spike the loudness pass did not reach still needs speech in the window. The words of the chat
+    are not copied onto the clip."""
+    picks = list(found)
+    used = False
+    for mark in marks:
+        start = max(0.0, mark["t"] - max_len * 0.6)
+        end = min(duration, start + max_len)
+        covered = next((pick for pick in picks if not (end <= pick["start"] or start >= pick["end"])), None)
+        if covered:
+            if mark["why"] not in covered["reason"]:
+                covered["reason"] = (covered["reason"] + " " + mark["why"])[:200]
+                used = True
+            continue
+        if not any(start <= word["s"] <= end for word in words):
+            continue
+        if len(picks) >= n:
+            # The loudest stretch stays. A later loudness filler can give up its slot.
+            fillers = [i for i, pick in enumerate(picks) if pick.get("title") == "Loud moment"]
+            if len(fillers) < 2:
+                continue
+            picks.pop(fillers[-1])
+        picks.append({"start": start, "end": end, "score": 50, "category": "other", "hook": "CHAT REACTS",
+                      "title": "Chat moment", "description": "", "hashtags": [], "highlight_words": [],
+                      "reason": mark["why"]})
+        used = True
+    return picks, used
+
+
+def find_clips(words, db, duration, title="", uploader="", max_clips=6, min_len=15, max_len=60, log=print,
+               game=None, chat_marks=None):
+    marks = _clean_marks(chat_marks)
     z = loud_zscore(db)
-    lines = make_lines(words, z)
+    lines = make_lines(words, z, (lambda s, e: _chat_tag(marks, s, e)) if marks else None)
     if not lines:
         return [], {"model": None, "note": "No speech found."}
     found, used_model, tokens = [], None, 0
@@ -319,7 +434,15 @@ def find_clips(words, db, duration, title="", uploader="", max_clips=6, min_len=
     note = ""
     if not used_model:
         found = fallback_by_loudness(db, words, max_clips, max_len, duration)
-        note = "The AI was unavailable, so clips were picked by loudness only."
+        used_chat = False
+        if marks:
+            found, used_chat = _chat_fallback(found, marks, words, max_clips, max_len, duration)
+        if used_chat and any(pick.get("title") == "Loud moment" for pick in found):
+            note = "The AI was unavailable, so clips were picked by loudness and chat replay."
+        elif used_chat:
+            note = "The AI was unavailable, so clips were picked from the chat replay."
+        else:
+            note = "The AI was unavailable, so clips were picked by loudness only."
     clips = []
     for c in sorted(found, key=lambda c: -_num(c.get("score"))):
         s, e = _snap(c, lines, words, min_len, max_len, duration)

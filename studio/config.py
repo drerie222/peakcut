@@ -340,6 +340,10 @@ CHAT_REACTIONS = env("PEAKCUT_CHAT_REACTIONS", "1") != "0"
 # Newly published videos and past broadcasts of watchlist channels, not only live streams.
 # 0 turns that pass off. A live recording still comes first, and nothing is posted on its own.
 VOD_WATCH = env("PEAKCUT_VOD_WATCH", "1") != "0"
+# Public chat replay on a Twitch VOD or a YouTube livestream recording. Same rate and reaction
+# labels as a live chat, measured against this video's own baseline. No key and no login.
+# The message text is not stored. 0 leaves moment picking on the signals it already had.
+VOD_CHAT = env("PEAKCUT_VOD_CHAT", "1") != "0"
 # YouTube's public RSS feed needs no key. A handle becomes a channel id through the official
 # Data API when PEAKCUT_YOUTUBE_API_KEY is set, and otherwise by reading the public channel page
 # (the same kind of read as the live check, not a documented contract). 0 turns YouTube off.

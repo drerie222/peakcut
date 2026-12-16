@@ -11,7 +11,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-from . import brain, config, creators, ctx, facecam, games, load, media, quality, render, roman, safe, speaker, transcribe, usage
+from . import brain, config, creators, ctx, facecam, games, load, media, quality, reactions, render, roman, safe, speaker, transcribe, usage
 
 class _FairQueue:
     """Whose video is next. Each person has their own line and the lines take turns, so someone who adds ten
@@ -650,7 +650,7 @@ def _prepare_gameplay(job, clip, src, offset, *, strict=False, mask=None):
         if clip["end"] - cut < 3 or cut >= clip.get("peak_sec", clip["end"]):
             return "Clearing the black opening would remove the payoff or leave too little video."
         clip.update(start=cut, trimmed_opening=round(advance, 2))
-    if clip.get("evidence") == "audio_only" and config.ai_ready():
+    if clip.get("evidence") in ("audio_only", "chat") and config.ai_ready():
         peak = clip["peak_sec"]
         start, end = clip["start"], clip["end"]
         try:
@@ -836,6 +836,30 @@ def _vod_wait(job, fetch=None, *, force=False) -> bool:
     return True
 
 
+def _vod_chat_marks(job, src, options):
+    """Chat-replay marks for this video, or nothing when the replay is off, missing or unreadable.
+
+    Loudness is already measured from the audio. This does not measure it again. A failure here
+    does not stop the video: the moment picker continues on the signals it already had."""
+    if not config.VOD_CHAT or (src or {}).get("type") != "url":
+        return []
+    try:
+        from . import replay
+        raw = None
+        if job.get("creator"):
+            try:
+                raw = (creators.get(job["creator"]) or {}).get("auto_jump_pct")
+            except Exception:  # noqa: BLE001 - a missing creator still leaves loudness working
+                raw = None
+        start = float((options or {}).get("range_start") or 0)
+        end = float((options or {}).get("range_end") or 0)
+        if not end:
+            end = float(job.get("duration") or 0)
+        return replay.moments(src.get("url") or "", pct=reactions.jump_fraction(raw), start=start, end=end)
+    except Exception:  # noqa: BLE001 - chat replay must not stop the video
+        return []
+
+
 def _run_job(job):
     import math
     from concurrent.futures import ThreadPoolExecutor
@@ -953,6 +977,8 @@ def _run_job(job):
     hi = min(len(audio), int(o["range_end"] * 16000)) if o["range_end"] else len(audio)
     span = (hi - lo) / 16000
     db = media.loudness_per_second(audio[lo:hi])
+    from . import replay
+    chat_marks = _vod_chat_marks(job, src, o)
 
     vlock, vstate = threading.Lock(), {}
 
@@ -1099,12 +1125,14 @@ def _run_job(job):
         s0 = int((a - lo) / 16000)
         length = (b - a) / 16000
         levels = db[s0: s0 + int(length) + 1]
+        block_marks = replay.for_block(chat_marks, shift, length)
         if gameplay and len(bw) < 8:
-            found = brain.gameplay_candidates(levels, length, quota, int(o["min_len"]), int(o["max_len"]))
+            found = brain.gameplay_candidates(levels, length, quota, int(o["min_len"]), int(o["max_len"]), block_marks)
             ai = {"note": "Mixed gameplay audio is used only to locate peaks for visual review."} if not speech else {}
         else:
             found, ai = brain.find_clips(bw, levels, length, job["title"], job["uploader"], quota,
-                                         int(o["min_len"]), int(o["max_len"]), notes.append, game=game)
+                                         int(o["min_len"]), int(o["max_len"]), notes.append, game=game,
+                                         chat_marks=block_marks)
         tokens += ai.get("tokens", 0)
         model = ai.get("model") or model
         if ai.get("note"):
@@ -1162,8 +1190,13 @@ def _run_job(job):
     fetch.shutdown(wait=False)
     del audio
     clips = job["clips"]
-    job["ai"] = {"model": model, "tokens": tokens, "log": notes[-5:],
-                 "note": "The AI was unavailable, so clips were picked by loudness only." if clips and not model else ""}
+    if clips and not model and any("chat replay" in (item or "") for item in notes):
+        summary = "The AI was unavailable, so clips were picked by loudness and chat replay."
+    elif clips and not model:
+        summary = "The AI was unavailable, so clips were picked by loudness only."
+    else:
+        summary = ""
+    job["ai"] = {"model": model, "tokens": tokens, "log": notes[-5:], "note": summary}
     stage = "Done" if clips else "Done, but nothing clip-worthy was found"
     _set(job, status="done", stage=stage, progress=1.0, took=round(time.time() - t0))
     try:
