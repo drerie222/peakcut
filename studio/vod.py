@@ -872,6 +872,19 @@ def _platform_on(platform):
     return {"youtube": config.YOUTUBE_VOD, "twitch": config.TWITCH_VOD, "kick": config.KICK_VOD}.get(platform, False)
 
 
+def _key_platform(key):
+    """The source named by a remembered id, such as youtube:abc. Anything else is off."""
+    platform = str(key or "").split(":", 1)[0]
+    if platform in ("youtube", "twitch", "kick"):
+        return platform
+    return ""
+
+
+def _row_allowed(row):
+    """A waiting video whose source was switched off stays in the queue and is not started."""
+    return _platform_on(_key_platform((row or {}).get("key")))
+
+
 def _enqueue(creator, item):
     from . import jobs, media
     if not media.site_allowed(item["url"]):
@@ -972,7 +985,11 @@ def _admit(state, creator, channel, items, now):
 
 
 def _sweep(state, now):
-    """Drop videos that have been waiting longer than the age limit."""
+    """Drop videos that have been waiting longer than the age limit.
+
+    A source that is switched off does not keep its videos forever: they age out
+    here like any other, and they are not removed early just because the source is off.
+    """
     logs, kept = [], []
     for row in state["queue"]:
         if _stale(row, now):
@@ -1013,10 +1030,12 @@ def _pick(state):
         index = channels.index(turn)
         channels = channels[index + 1:] + channels[:index + 1]
     for channel in channels:
-        row = by[channel][0]
-        creator = creators.get(row.get("creator") or "")
-        if creator and creator.get("auto_watch") and creator.get("channel"):
-            return row
+        for row in by[channel]:
+            if not _row_allowed(row):
+                continue
+            creator = creators.get(row.get("creator") or "")
+            if creator and creator.get("auto_watch") and creator.get("channel"):
+                return row
     return None
 
 
@@ -1156,30 +1175,29 @@ def scan(todo):
         logs = _sweep(state, now)
         _drop_started(state)
         chosen = _pick(state) if can_start else None
+        # The list pass already skipped a switched-off source. Check again here, because a
+        # video can have been waiting since before the switch. It stays in the queue.
+        if chosen and not _row_allowed(chosen):
+            chosen = None
         if chosen:
-            state["queue"] = [row for row in state["queue"] if row["key"] != chosen["key"]]
+            creator = creators.get(chosen.get("creator") or "")
+            # Leave the row in place until the job exists. A creator removed in between,
+            # or a job that cannot be created, must not drop the video.
+            if not creator:
+                chosen = None
+            else:
+                try:
+                    queued = _enqueue(creator, chosen)
+                except Exception as exc:  # noqa: BLE001 - one bad video must not stop the next round
+                    creators.log(creator["id"], f"Could not queue a new video: {str(exc)[:160]}")
+                    queued = None
+                if queued:
+                    state["queue"] = [row for row in state["queue"] if row["key"] != chosen["key"]]
+                    state["turn"] = chosen.get("channel") or ""
+                else:
+                    held = True
         _save_state(state)
     _say(logs)
-    if chosen:
-        creator = creators.get(chosen.get("creator") or "")
-        if creator:
-            try:
-                queued = _enqueue(creator, chosen)
-            except Exception as exc:  # noqa: BLE001 - one bad video must not stop the next round
-                creators.log(creator["id"], f"Could not queue a new video: {str(exc)[:160]}")
-                queued = None
-        if queued:
-            with _LOCK:
-                state = _load_state()
-                state["turn"] = chosen.get("channel") or ""
-                _save_state(state)
-        else:
-            held = True
-            with _LOCK:
-                state = _load_state()
-                if not any(row["key"] == chosen["key"] for row in state["queue"]):
-                    state["queue"].append(chosen)
-                _save_state(state)
     with _LOCK:
         pending = len(_load_state()["queue"])
     if queued:

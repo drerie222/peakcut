@@ -720,6 +720,82 @@ def test_spare_slot_and_queue():
               and vod._load_state()["queue"] == [])
 
 
+def test_switched_off_source_stays_queued():
+    """A source switched off after a video was noticed must not start that video."""
+    now = int(time.time())
+    cases = (
+        ("YouTube", "YOUTUBE_VOD", "https://www.youtube.com/channel/UCoffyoutubeaaaaaaaaaaaa",
+         "youtube", "ytoffvid111", "https://www.youtube.com/watch?v=ytoffvid111"),
+        ("Twitch", "TWITCH_VOD", "https://www.twitch.tv/offtwitchvod",
+         "twitch", "910111213", "https://www.twitch.tv/videos/910111213"),
+        ("Kick", "KICK_VOD", "https://kick.com/offkickvod",
+         "kick", "kickoffvid1", "https://kick.com/video/kickoffvid1"),
+    )
+    with ctx.as_user(UID), quiet(), patch.object(storage, "used_bytes", return_value=0):
+        for existing in jobs.all_jobs():
+            if existing.get("watch_vod") and existing.get("status") in ("queued", "running"):
+                existing["status"] = "done"
+        for label, flag, channel, platform, vid, url in cases:
+            creator = creators.create(
+                {"name": f"Off {label}", "channel": channel, "layout": "full_gameplay", "auto_watch": True},
+                watchlist={"key": f"{platform}:off", "priority": "C", "order": 9})
+            _, canonical = watchlist.channel_url(channel)
+            key = f"{platform}:{vid}"
+            state = vod._load_state()
+            state["queue"] = [vod._queue_row({
+                "key": key, "url": url, "title": f"Waiting {label}", "published": now - 600,
+                "duration": 90, "kind": "video", "channel": canonical, "creator": creator["id"],
+                "noticed": now - 30})]
+            state["turn"] = ""
+            vod._save_state(state)
+
+            def boom(*_a, **_k):
+                raise AssertionError("a switched-off source must not be listed")
+
+            with patch.object(config, flag, False), patch.object(vod, "_recording", return_value=False), \
+                    patch.object(vod, "_live_demand", return_value=False), patch.object(vod, "listing", side_effect=boom):
+                started = vod.scan([creators.get(creator["id"])])
+            waiting = [row["key"] for row in vod._load_state()["queue"]]
+            made = [job for job in jobs.all_jobs() if job.get("watch_vod") == key and job.get("status") != "done"]
+            check(f"a waiting {label} video does not start after that source is switched off",
+                  started["queued"] == 0 and key in waiting and made == [],
+                  f"result={started} queue={waiting}")
+
+        # The switched-off video still leaves when it is older than the limit.
+        state = vod._load_state()
+        aged = [row for row in state["queue"] if row["key"] == "kick:kickoffvid1"]
+        check("the switched-off Kick video is still waiting to age out", bool(aged))
+        if aged:
+            aged[0]["published"] = now - 10 * 86400
+            aged[0]["noticed"] = now - 10 * 86400
+            vod._save_state(state)
+            kick = next(c for c in creators.all_creators() if c["name"] == "Off Kick")
+            with patch.object(config, "KICK_VOD", False), patch.object(config, "VOD_MAX_AGE_HOURS", 48), \
+                    patch.object(vod, "_recording", return_value=False), \
+                    patch.object(vod, "_live_demand", return_value=False):
+                vod.scan([kick])
+            check("a switched-off video still ages out of the queue",
+                  "kick:kickoffvid1" not in [row["key"] for row in vod._load_state()["queue"]])
+
+        # Creating the job is the moment the row leaves. A missing creator does not drop it.
+        keeper = creators.create(
+            {"name": "Still Here", "channel": "https://www.twitch.tv/stillherevod",
+             "layout": "full_gameplay", "auto_watch": True},
+            watchlist={"key": "twitch:still", "priority": "C", "order": 10})
+        _, keep_url = watchlist.channel_url(keeper["channel"])
+        state = vod._load_state()
+        state["queue"] = [vod._queue_row({
+            "key": "twitch:555444333", "url": "https://www.twitch.tv/videos/555444333",
+            "title": "Orphan", "published": now - 100, "duration": 60, "kind": "archive",
+            "channel": keep_url, "creator": "deleted-creator", "noticed": now - 10})]
+        state["turn"] = ""
+        vod._save_state(state)
+        with patch.object(vod, "_recording", return_value=False), patch.object(vod, "_live_demand", return_value=False):
+            orphan = vod.scan([keeper])
+        check("a waiting video whose creator is gone stays in the queue",
+              orphan["queued"] == 0 and "twitch:555444333" in [row["key"] for row in vod._load_state()["queue"]])
+
+
 def main():
     config.user_dir(UID).mkdir(parents=True, exist_ok=True)
     test_parsers()
@@ -732,6 +808,7 @@ def main():
     test_live_still_starts_when_a_vod_is_the_load()
     test_redirect_and_restart_and_download()
     test_spare_slot_and_queue()
+    test_switched_off_source_stays_queued()
     print("\n%d failed" % len(fails) if fails else "\nALL PASSED", flush=True)
     return 1 if fails else 0
 
