@@ -2345,6 +2345,7 @@ $("#clipdlg").addEventListener("click", e => { if (e.target === e.currentTarget)
 function drawWatchlist() {
   const rows = S.creators.filter(c => c.watchlist).sort((a, b) => a.watchlist.order - b.watchlist.order);
   const settings = S.status.watchlist || {limit:1, ceiling:1};
+  const vodLine = S.status.vod && S.status.vod.line ? `<p class="help" id="vod-queue">${esc(S.status.vod.line)}</p>` : "";
   const byCreator = new Map();
   for (const job of S.jobs) {
     if (!job.watch_broadcast) continue;
@@ -2354,6 +2355,7 @@ function drawWatchlist() {
   put($("#watch-settings"), `<div class="card"><div class="card-head"><div><h2>Gaming channels</h2>
     <p class="sub">${rows.length} of 30 added · ${rows.filter(c => c.auto_watch).length} enabled</p></div>
     ${rows.length < 30 ? '<button class="btn" data-act="watch-import">Import 30 streamers</button>' : ""}</div>
+    ${vodLine}
     ${S.status.user?.is_admin ? `<div class="fields">
       <label class="f">Simultaneous recordings<input id="watch-limit" type="number" min="1" max="${settings.ceiling}" value="${settings.limit}" ${settings.ceiling === 0 ? "disabled" : ""}></label>
       <label class="sw"><input type="checkbox" id="watch-buffer" ${settings.buffer ? "checked" : ""}> Save TikTok drafts in Buffer</label>

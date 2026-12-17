@@ -6,9 +6,12 @@ highlights, renders a vertical clip, writes subtitles and can save a Buffer draf
 It never posts.
 
 The first successful look at a channel only remembers what is already there, so
-turning this on does not download a channel's history. Later visits queue a video
-the list had not shown before. The id is stored as soon as that job exists, so a
-restart does not queue it again.
+turning this on does not download a channel's history. Later visits remember every
+new video in a short queue, so one that slips out of the latest-page list is not
+forgotten. One video is clipped at a time, and live recordings still come first:
+the queue waits while every recording slot is busy, or while a live channel could
+take a slot that is still free. A free slot and a machine with room for processor,
+memory and disk is enough to start, even if another recording is already running.
 
 YouTube's video list is the public RSS feed and needs no key. A channel id in the
 link is used as it is. A handle is resolved with the official Data API when
@@ -539,12 +542,13 @@ def _broadcast_start(job):
     return value if value > 1_000_000_000 else 0
 
 
-def choose(record, items, *, captured, spans, max_seconds, channel_live, live_since, live_ids):
-    """Remember ids, and return one new finished video after the first look.
+def pending_items(record, items, *, captured, spans, max_seconds, channel_live, live_since, live_ids):
+    """Remember ids, and return every new finished video after the first look.
 
     The first successful list is a baseline: those ids are remembered and nothing
-    is queued. A video that is still the live broadcast is not remembered, so it
-    can be clipped later if the live recording never took it.
+    is returned. A video that is still the live broadcast is not remembered, so it
+    can be clipped later if the live recording never took it. The caller decides
+    which of the new ones to clip, and in which order.
     """
     rec = _blank(record)
     seen = set(rec["ids"])
@@ -572,8 +576,16 @@ def choose(record, items, *, captured, spans, max_seconds, channel_live, live_si
             _remember(rec, seen, item["key"])
         rec["baseline"] = True
         notes.append(("baseline", len(finished)))
-        return rec, None, notes
+        return rec, [], notes
     eligible.sort(key=lambda item: (item.get("published") or 0, item["key"]))
+    return rec, eligible, notes
+
+
+def choose(record, items, *, captured, spans, max_seconds, channel_live, live_since, live_ids):
+    """The oldest new video, for a caller that only wants one."""
+    rec, eligible, notes = pending_items(
+        record, items, captured=captured, spans=spans, max_seconds=max_seconds,
+        channel_live=channel_live, live_since=live_since, live_ids=live_ids)
     return rec, (eligible[0] if eligible else None), notes
 
 
@@ -581,21 +593,93 @@ def _book_path():
     return config.user_dir(ctx.uid()) / "vod_seen.json"
 
 
-def _load_book():
+_DROP_KEEP = 8
+_DROP_WHY = ("old", "full", "too_long", "captured")
+
+
+def _blank_state():
+    return {"channels": {}, "queue": [], "drops": [], "turn": ""}
+
+
+def _queue_row(row):
+    """One remembered video. Anything that is not a normal https link is ignored."""
+    try:
+        published = int(row.get("published") or 0)
+        duration = int(row.get("duration") or 0)
+        noticed = int(row.get("noticed") or 0)
+    except (TypeError, ValueError):
+        return None
+    key = str(row.get("key") or "")
+    url = str(row.get("url") or "")
+    if not key or not url.startswith("https://"):
+        return None
+    return {
+        "key": key[:80], "url": url[:300], "title": _clean_title(row.get("title")),
+        "published": max(0, published), "duration": max(0, duration),
+        "kind": "archive" if row.get("kind") == "archive" else "video",
+        "channel": str(row.get("channel") or "")[:300],
+        "creator": str(row.get("creator") or "")[:60], "noticed": max(0, noticed),
+    }
+
+
+def _drop_row(row):
+    why = str(row.get("why") or "")
+    if why not in _DROP_WHY:
+        return None
+    try:
+        at = int(row.get("at") or 0)
+    except (TypeError, ValueError):
+        at = 0
+    return {
+        "key": str(row.get("key") or "")[:80], "title": _clean_title(row.get("title")),
+        "why": why, "at": max(0, at), "channel": str(row.get("channel") or "")[:300],
+        "creator": str(row.get("creator") or "")[:60],
+    }
+
+
+def _load_state():
     try:
         data = json.loads(_book_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {}
-    channels = data.get("channels") if isinstance(data, dict) else None
-    return channels if isinstance(channels, dict) else {}
+        return _blank_state()
+    if not isinstance(data, dict):
+        return _blank_state()
+    channels = data.get("channels") if isinstance(data.get("channels"), dict) else {}
+    queue, drops = [], []
+    for row in data.get("queue") or []:
+        if isinstance(row, dict):
+            clean = _queue_row(row)
+            if clean:
+                queue.append(clean)
+    for row in data.get("drops") or []:
+        if isinstance(row, dict):
+            clean = _drop_row(row)
+            if clean:
+                drops.append(clean)
+    return {"channels": channels, "queue": queue[:config.VOD_QUEUE_MAX],
+            "drops": drops[-_DROP_KEEP:], "turn": str(data.get("turn") or "")[:300]}
 
 
-def _save_book(channels):
+def _save_state(state):
     path = _book_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"channels": channels}, indent=1), encoding="utf-8")
+    body = {"channels": state.get("channels") or {},
+            "queue": (state.get("queue") or [])[:config.VOD_QUEUE_MAX],
+            "drops": (state.get("drops") or [])[-_DROP_KEEP:],
+            "turn": state.get("turn") or ""}
+    tmp.write_text(json.dumps(body, indent=1), encoding="utf-8")
     tmp.replace(path)
+
+
+def _load_book():
+    return _load_state()["channels"]
+
+
+def _save_book(channels):
+    state = _load_state()
+    state["channels"] = channels
+    _save_state(state)
 
 
 def _book_key(channel):
@@ -633,20 +717,52 @@ def reconcile():
             _save_book(channels)
 
 
+def _slot_limit():
+    """How many recordings may run. A tight disk keeps the second one from starting."""
+    from . import load, watchlist
+    try:
+        limit = int(watchlist.recording_limit())
+    except (TypeError, ValueError):
+        limit = config.MAX_LIVE_TOTAL
+    if limit < 0:
+        limit = 0
+    if load.disk_tight() and limit > 1:
+        limit = 1
+    return limit
+
+
 def _recording():
+    """True when every recording slot is already taken.
+
+    One recording on a two-slot server does not, by itself, stop a published video.
+    That video still waits while the processor, the memory or the disk is short.
+    """
     from . import live
-    return live.recording_count() > 0
+    limit = _slot_limit()
+    if limit <= 0:
+        return False
+    return live.recording_count() >= limit
 
 
 def _live_demand():
-    """True when an enabled watchlist channel is live and a recording slot may still take it."""
-    from . import jobs, watchlist
+    """True when a free slot would be given to a live channel that is not already recording.
+
+    A channel that is live but cannot start, because every slot is full, does not
+    block a published video. Live already has the machine. The video steps aside
+    as soon as a candidate can use a slot that opens up.
+    """
+    from . import jobs, live, watchlist
+    limit = _slot_limit()
+    if limit <= 0 or live.recording_count() >= limit:
+        return False
     now = time.time()
     history = {}
     for job in jobs.list_jobs():
         history.setdefault(job.get("creator"), []).append(job)
     for creator in creators.all_creators():
         if not creator.get("auto_watch") or not creator.get("watchlist") or not creator.get("channel"):
+            continue
+        if live.active_for(creator["id"]):
             continue
         if watchlist._can_record(creator, history.get(creator["id"], ()), now):
             return True
@@ -664,7 +780,7 @@ def _resources_blocked():
 
 
 def blocked_reason():
-    """Why a published video should wait. Empty means it may start."""
+    """Why a published video should wait. Empty means a free slot and a free machine."""
     if not config.VOD_WATCH:
         return "off"
     if _recording():
@@ -724,8 +840,9 @@ def room_for(nbytes):
 def download_blocked():
     """True while a published-video download should stop and let the machine recover.
 
-    A busy processor by itself does not stop a download that has already started. A live
-    recording, a channel that still needs a slot, the disk reserve and the folder budget do."""
+    A busy processor by itself does not stop a download that has already started. Every
+    recording slot being full, a live channel that can take a free slot, the disk reserve
+    and the folder budget do. One recording, with a slot still free, does not."""
     if _recording() or _live_demand():
         return True
     return _resources_blocked() in ("disk", "budget")
@@ -771,22 +888,200 @@ def _enqueue(creator, item):
 
 def _apply(url, record):
     with _LOCK:
-        channels = _load_book()
-        channels[url] = record
-        _save_book(channels)
+        state = _load_state()
+        state["channels"][url] = record
+        _save_state(state)
+
+
+def _drop_phrase(why):
+    if why == "old":
+        return f"it is older than the {config.VOD_MAX_AGE_HOURS:g} hour limit"
+    if why == "full":
+        return "the list of videos waiting to be clipped is full"
+    if why == "too_long":
+        return f"it is longer than the {config.MAX_VIDEO_HOURS:g} hour limit"
+    if why == "captured":
+        return "it was already recorded live"
+    return "it was left alone"
+
+
+def _remember_drop(state, item, why, now):
+    state.setdefault("drops", []).append({
+        "key": item.get("key") or "", "title": _clean_title(item.get("title")),
+        "why": why, "at": int(now), "channel": item.get("channel") or "",
+        "creator": item.get("creator") or "",
+    })
+    state["drops"] = state["drops"][-_DROP_KEEP:]
+
+
+def _stale(row, now):
+    """True when a video, or the time it has been waiting, is past the age limit."""
+    cap = config.VOD_MAX_AGE_HOURS
+    if not cap:
+        return False
+    limit = float(cap) * 3600
+    published = float(row.get("published") or 0)
+    noticed = float(row.get("noticed") or 0)
+    if published and now - published > limit:
+        return True
+    return bool(noticed) and now - noticed > limit
+
+
+def _evict(queue):
+    """Drop the oldest video from the channel that is holding the most.
+
+    A channel that publishes several times does not push out the only video
+    another channel is waiting on."""
+    counts = {}
+    for row in queue:
+        counts[row["channel"]] = counts.get(row["channel"], 0) + 1
+    fullest = max(counts.values())
+    pool = [row for row in queue if counts[row["channel"]] == fullest]
+    victim = min(pool, key=lambda row: (row.get("noticed") or 0, row.get("key") or ""))
+    queue.remove(victim)
+    return victim
+
+
+def _admit(state, creator, channel, items, now):
+    """Remember videos the list just showed. Returns lines for the creator log."""
+    logs = []
+    known = {row["key"] for row in state["queue"]}
+    cid = creator["id"]
+    for item in items:
+        if item["key"] in known:
+            continue
+        stamped = {**item, "channel": channel, "creator": cid, "noticed": int(now)}
+        if _stale(stamped, now):
+            _remember_drop(state, stamped, "old", now)
+            logs.append((cid, f"Left a video alone: {_drop_phrase('old')}."))
+            continue
+        row = _queue_row(stamped)
+        if not row:
+            continue
+        state["queue"].append(row)
+        known.add(item["key"])
+        title = item.get("title") or item["key"]
+        logs.append((cid, f"Noticed a new video: {title}. It waits until the machine has room."))
+    while len(state["queue"]) > config.VOD_QUEUE_MAX:
+        victim = _evict(state["queue"])
+        _remember_drop(state, victim, "full", now)
+        title = victim.get("title") or victim.get("key") or "A video"
+        logs.append((victim.get("creator") or cid,
+                     f"Left a video alone: {title}. The list of videos waiting to be clipped is full."))
+    return logs
+
+
+def _sweep(state, now):
+    """Drop videos that have been waiting longer than the age limit."""
+    logs, kept = [], []
+    for row in state["queue"]:
+        if _stale(row, now):
+            _remember_drop(state, row, "old", now)
+            title = row.get("title") or row.get("key") or "A video"
+            logs.append((row.get("creator") or "",
+                         f"Left a video alone: {title}. It waited longer than the {config.VOD_MAX_AGE_HOURS:g} hour limit."))
+        else:
+            kept.append(row)
+    state["queue"] = kept
+    return logs
+
+
+def _drop_started(state):
+    """A video that already has a job does not stay in the queue."""
+    from . import jobs
+    keys = set()
+    for job in jobs.all_jobs():
+        if job.get("user") != ctx.uid() or not job.get("watch_vod"):
+            continue
+        keys.add(str(job["watch_vod"]))
+    if keys:
+        state["queue"] = [row for row in state["queue"] if row["key"] not in keys]
+
+
+def _pick(state):
+    """The next video, taking turns between channels and oldest first inside one channel."""
+    by = {}
+    for row in state["queue"]:
+        by.setdefault(row["channel"], []).append(row)
+    if not by:
+        return None
+    for rows in by.values():
+        rows.sort(key=lambda row: ((row.get("published") or row.get("noticed") or 0), row.get("key") or ""))
+    channels = sorted(by, key=lambda ch: ((by[ch][0].get("noticed") or 0), ch))
+    turn = state.get("turn") or ""
+    if turn in channels and len(channels) > 1:
+        index = channels.index(turn)
+        channels = channels[index + 1:] + channels[:index + 1]
+    for channel in channels:
+        row = by[channel][0]
+        creator = creators.get(row.get("creator") or "")
+        if creator and creator.get("auto_watch") and creator.get("channel"):
+            return row
+    return None
+
+
+_WAIT_LINE = {
+    "recording": "Every recording slot is in use, so clipping waits. Live comes first.",
+    "live": "A live channel still needs a free slot, so clipping waits.",
+    "cpu": "The processor or memory is busy, so clipping waits.",
+    "disk": "Disk space is tight, so clipping waits.",
+    "budget": "The folder is over its budget, so clipping waits.",
+    "pending": "One published video is already being clipped.",
+}
+
+
+def _status_line(pending, reason, latest):
+    parts = []
+    if pending:
+        noun = "video" if pending == 1 else "videos"
+        parts.append(f"{pending} new {noun} waiting.")
+        extra = _WAIT_LINE.get(reason) or ""
+        if extra:
+            parts.append(extra)
+    if latest:
+        title = latest.get("title") or "A video"
+        parts.append(f"Left out: {title} ({_drop_phrase(latest.get('why'))}).")
+    return " ".join(parts)
+
+
+def overview():
+    """A short line for the watchlist. This only reads the local book."""
+    if not config.VOD_WATCH:
+        return {"pending": 0, "reason": "off", "line": ""}
+    with _LOCK:
+        state = _load_state()
+    pending = len(state["queue"])
+    reason = blocked_reason()
+    if not reason and _vod_pending():
+        reason = "pending"
+    latest = None
+    now = time.time()
+    for row in reversed(state["drops"]):
+        if now - float(row.get("at") or 0) < 24 * 3600:
+            latest = row
+            break
+    return {"pending": pending, "reason": reason, "line": _status_line(pending, reason, latest)}
+
+
+def _say(lines):
+    for cid, message in lines:
+        if cid and message:
+            creators.log(cid, message)
 
 
 def scan(todo):
-    """Remember new uploads and past broadcasts, and queue one when the machine is free.
+    """Remember new uploads and past broadcasts, and start one when the machine can take it.
 
     Live polling has already run. This does not take a recording slot. The network
     read happens outside the book lock, so one slow channel does not freeze the rest.
+    Every new video is remembered even when nothing can start this round, so it does
+    not have to still be in the short platform list later.
     """
     if not config.VOD_WATCH or not todo:
-        return {"queued": 0, "reason": "off" if not config.VOD_WATCH else ""}
+        return {"queued": 0, "reason": "off" if not config.VOD_WATCH else "", "pending": 0}
     reconcile()
     from . import jobs, watchlist
-    queued = None
+    now = time.time()
     for creator in todo:
         current = creators.get(creator["id"])
         if not current or not current.get("auto_watch") or not current.get("channel"):
@@ -798,7 +1093,7 @@ def scan(todo):
         if not _platform_on(platform):
             continue
         with _LOCK:
-            raw = _load_book().get(url)
+            raw = _load_state()["channels"].get(url)
             saved = _blank(raw if isinstance(raw, dict) else {})
         if config.WATCH_PROBE_GAP:
             profiles._pace_probe()
@@ -824,27 +1119,76 @@ def scan(todo):
         captured, spans = capture_sets(current, jobs.list_jobs())
         was_baseline = saved["baseline"]
         limit = config.MAX_VIDEO_HOURS * 3600 if config.MAX_VIDEO_HOURS < 10 ** 6 else 0
-        record, chosen, notes = choose(
+        record, fresh, notes = pending_items(
             record, items, captured=captured, spans=spans, max_seconds=limit,
             channel_live=status.get("state") == "live", live_since=status.get("live_since") or 0,
             live_ids=live_ids)
+        logs = []
         if not was_baseline and record["baseline"]:
-            creators.log(current["id"], "Noted the videos already on this channel. "
-                         "New uploads and past broadcasts will be clipped from now on.")
-        else:
-            for kind, _item_note in notes:
+            logs.append((current["id"], "Noted the videos already on this channel. "
+                         "New uploads and past broadcasts will be clipped from now on."))
+        seen = set(record["ids"])
+        kept = []
+        for item in fresh:
+            _remember(record, seen, item["key"])
+            kept.append(item)
+        if was_baseline:
+            for kind, noted in notes:
                 if kind == "too_long":
-                    creators.log(current["id"], f"Left a video alone: it is longer than the {config.MAX_VIDEO_HOURS:g} hour limit.")
+                    logs.append((current["id"], f"Left a video alone: it is longer than the {config.MAX_VIDEO_HOURS:g} hour limit."))
                 elif kind == "captured":
-                    creators.log(current["id"], "A past broadcast was already recorded, so it was not downloaded again.")
-        if chosen and not queued and not _vod_pending() and may_run():
+                    logs.append((current["id"], "A past broadcast was already recorded, so it was not downloaded again."))
+        with _LOCK:
+            state = _load_state()
+            state["channels"][url] = record
+            if was_baseline:
+                for kind, noted in notes:
+                    if kind in ("too_long", "captured") and isinstance(noted, dict):
+                        _remember_drop(state, {**noted, "channel": url, "creator": current["id"]}, kind, now)
+            logs.extend(_admit(state, current, url, kept, now))
+            _save_state(state)
+        _say(logs)
+    queued = None
+    held = False
+    can_start = may_run() and not _vod_pending()
+    with _LOCK:
+        state = _load_state()
+        logs = _sweep(state, now)
+        _drop_started(state)
+        chosen = _pick(state) if can_start else None
+        if chosen:
+            state["queue"] = [row for row in state["queue"] if row["key"] != chosen["key"]]
+        _save_state(state)
+    _say(logs)
+    if chosen:
+        creator = creators.get(chosen.get("creator") or "")
+        if creator:
             try:
-                queued = _enqueue(current, chosen)
-            except Exception as exc:  # noqa: BLE001 - one bad video must not stop the rest of the list
-                creators.log(current["id"], f"Could not queue a new video: {str(exc)[:160]}")
+                queued = _enqueue(creator, chosen)
+            except Exception as exc:  # noqa: BLE001 - one bad video must not stop the next round
+                creators.log(creator["id"], f"Could not queue a new video: {str(exc)[:160]}")
                 queued = None
-            if queued:
-                _remember(record, set(record["ids"]), chosen["key"])
-        _apply(url, record)
-    reason = "queued" if queued else ("pending" if _vod_pending() else (blocked_reason() or "idle"))
-    return {"queued": 1 if queued else 0, "reason": reason, "job": queued["id"] if queued else ""}
+        if queued:
+            with _LOCK:
+                state = _load_state()
+                state["turn"] = chosen.get("channel") or ""
+                _save_state(state)
+        else:
+            held = True
+            with _LOCK:
+                state = _load_state()
+                if not any(row["key"] == chosen["key"] for row in state["queue"]):
+                    state["queue"].append(chosen)
+                _save_state(state)
+    with _LOCK:
+        pending = len(_load_state()["queue"])
+    if queued:
+        reason = "queued"
+    elif _vod_pending():
+        reason = "pending"
+    elif held:
+        reason = "wait"
+    else:
+        reason = blocked_reason() or ("waiting" if pending else "idle")
+    return {"queued": 1 if queued else 0, "reason": reason, "pending": pending,
+            "job": queued["id"] if queued else ""}

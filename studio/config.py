@@ -366,6 +366,35 @@ def _vod_lookback():
 VOD_LOOKBACK = _vod_lookback()
 
 
+def _vod_int(name, default, low, high):
+    """A whole-number setting, kept inside low and high. A value that is not a number uses the default."""
+    try:
+        value = int(env(name, str(default)) or default)
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(high, value))
+
+
+# Videos noticed but not started yet. The platform list is only the last few entries, so this
+# is what keeps one from disappearing while a live recording still has the machine.
+VOD_QUEUE_MAX = _vod_int("PEAKCUT_VOD_QUEUE_MAX", 30, 1, 60)
+
+
+def _vod_max_age():
+    """Hours before a noticed video is dropped. 0 keeps it until the queue itself is full."""
+    raw = env("PEAKCUT_VOD_MAX_AGE_HOURS", "72")
+    try:
+        value = float(raw if str(raw).strip() else "72")
+    except (TypeError, ValueError):
+        return 72.0
+    if value <= 0:
+        return 0.0
+    return min(336.0, value)
+
+
+VOD_MAX_AGE_HOURS = _vod_max_age()
+
+
 def youtube_api_key() -> str:
     """Optional YouTube Data API key. Empty means the public page is read instead."""
     return (env("PEAKCUT_YOUTUBE_API_KEY") or "").strip()

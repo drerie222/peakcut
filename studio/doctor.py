@@ -1054,6 +1054,41 @@ def check_vod(report, env, *, server):
                             "PEAKCUT_VOD_LOOKBACK liegt außerhalb von 1 bis 20. Der Start setzt es auf diese Grenze. "
                             "15 ist der übliche Rückblick.")
                 look = min(20, max(1, look))
+    queue_max = 30
+    raw_queue = _switch(env, "PEAKCUT_VOD_QUEUE_MAX")
+    if raw_queue is not None:
+        try:
+            queue_max = int(raw_queue)
+        except ValueError:
+            queue_max = None
+            report.warn("vod", "Videos",
+                        "PEAKCUT_VOD_QUEUE_MAX ist keine ganze Zahl. Es gilt dann 30. Setze eine Zahl von 1 bis 60.")
+        else:
+            if queue_max < 1 or queue_max > 60:
+                report.warn("vod", "Videos",
+                            "PEAKCUT_VOD_QUEUE_MAX liegt außerhalb von 1 bis 60. Der Start setzt es auf diese Grenze. "
+                            "30 merkt sich die wartenden Videos.")
+                queue_max = min(60, max(1, queue_max))
+    age = 72.0
+    raw_age = _switch(env, "PEAKCUT_VOD_MAX_AGE_HOURS")
+    if raw_age is not None:
+        age_value = _num(raw_age)
+        if age_value is None:
+            report.warn("vod", "Videos",
+                        "PEAKCUT_VOD_MAX_AGE_HOURS ist keine Zahl. Es gilt dann 72. Setze 0 für keine Altersgrenze, "
+                        "oder eine Stundenzahl bis 336.")
+        elif age_value < 0:
+            report.warn("vod", "Videos",
+                        "PEAKCUT_VOD_MAX_AGE_HOURS ist negativ. Der Start liest das als keine Altersgrenze. "
+                        "Setze 0 oder eine Stundenzahl bis 336.")
+            age = 0.0
+        elif age_value > 336:
+            report.warn("vod", "Videos",
+                        "PEAKCUT_VOD_MAX_AGE_HOURS liegt über 336 Stunden. Der Start setzt es auf 14 Tage. "
+                        "72 ist die übliche Grenze.")
+            age = 336.0
+        else:
+            age = age_value
     for name, label in (("PEAKCUT_VOD_WATCH", "neue Videos und VODs"),
                         ("PEAKCUT_YOUTUBE_VOD", "YouTube"),
                         ("PEAKCUT_TWITCH_VOD", "Twitch"),
@@ -1091,7 +1126,12 @@ def check_vod(report, env, *, server):
         caps = " Keine Stundengrenze. Das Profil setzt 2 für Videos und 6 für Live."
     else:
         caps = ""
-    report.ok("vod", "Videos", f"{state} Rückblick {look}.{caps} Es wird nichts heruntergeladen.")
+    if age:
+        age_text = f", höchstens {age:g} Stunden alt"
+    else:
+        age_text = ", ohne Altersgrenze"
+    report.ok("vod", "Videos",
+              f"{state} Rückblick {look}, Warteschlange {queue_max}{age_text}.{caps} Es wird nichts heruntergeladen.")
 
 
 def check_reactions(report, env):

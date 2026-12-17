@@ -548,8 +548,10 @@ def test_pipeline():
                   len(drafts) == 2 and len(notices) == 2
                   and {path for path, _payload in discord_sent} <= set(FEEDS.values()))
 
-            # A published video must not start a download while this stream still holds a slot.
+            # A published video must not start a download while this stream fills every slot.
+            # It is still remembered, so it is not lost when it leaves the short list.
             # The list is a stand-in. Nothing is fetched from Twitch, YouTube or Kick.
+            accounts.save_settings({"watch_recordings": 1})
             live.SESSIONS[job["id"]] = session
             session.ingesting = False
             session.finished = False
@@ -568,14 +570,17 @@ def test_pipeline():
             with patch.object(vod, "listing", side_effect=fake_listing):
                 first = vod.scan([creators.get(creator["id"])])
                 second = vod.scan([creators.get(creator["id"])])
-            check("a live recording stops a published-video download",
+            remembered = [row["key"] for row in vod._load_state()["queue"]]
+            check("a live recording that fills the slots stops a published-video download",
                   vod.blocked_reason() == "recording" and not vod.may_run(),
                   vod.blocked_reason())
-            check("the VOD scan does not queue a download during the live recording",
+            check("the VOD scan does not queue a download while every slot is taken",
                   listed["n"] == 2 and first["queued"] == 0 and second["queued"] == 0
                   and second["reason"] == "recording"
                   and not any(item.get("watch_vod") for item in jobs.all_jobs()),
                   f"listed={listed['n']} first={first} second={second}")
+            check("the new video stays remembered while the slots are full",
+                  "twitch:new1" in remembered, str(remembered))
             live.SESSIONS.pop(job["id"], None)
 
             # The session cleanup has to finish before retention will touch the files.

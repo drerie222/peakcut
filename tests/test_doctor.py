@@ -293,6 +293,22 @@ check("a placeholder YouTube key is a warning and is not repeated",
 vod_ok = run(dict(server, PEAKCUT_DRAFT_ONLY="1", PEAKCUT_MAX_VIDEO_HOURS="2", PEAKCUT_MAX_LIVE_HOURS="6",
                   PEAKCUT_VOD_LOOKBACK="15", PEAKCUT_VOD_WATCH="1"), container=True)
 check("the profile video bounds are in range", level(vod_ok, "vod") == "ok")
+bad_queue = run(local(PEAKCUT_VOD_QUEUE_MAX="viel"))
+check("a queue size that is not a number is a warning and is not repeated",
+      level(bad_queue, "vod") == "warn" and "viel" not in text_of(bad_queue))
+huge_queue = run(local(PEAKCUT_VOD_QUEUE_MAX="99", PEAKCUT_MAX_VIDEO_HOURS="2", PEAKCUT_MAX_LIVE_HOURS="6"))
+check("a queue size outside 1 to 60 is a warning",
+      level(huge_queue, "vod") == "warn" and not doctor.failed(huge_queue))
+bad_age = run(local(PEAKCUT_VOD_MAX_AGE_HOURS="viel"))
+check("an age limit that is not a number is a warning and is not repeated",
+      level(bad_age, "vod") == "warn" and "viel" not in text_of(bad_age))
+neg_age = run(local(PEAKCUT_VOD_MAX_AGE_HOURS="-4", PEAKCUT_MAX_VIDEO_HOURS="2", PEAKCUT_MAX_LIVE_HOURS="6"))
+check("a negative age limit is a warning and is not repeated",
+      level(neg_age, "vod") == "warn" and "-4" not in text_of(neg_age))
+no_age = run(dict(server, PEAKCUT_DRAFT_ONLY="1", PEAKCUT_MAX_VIDEO_HOURS="2", PEAKCUT_MAX_LIVE_HOURS="6",
+                  PEAKCUT_VOD_LOOKBACK="15", PEAKCUT_VOD_WATCH="1", PEAKCUT_VOD_MAX_AGE_HOURS="0",
+                  PEAKCUT_VOD_QUEUE_MAX="30"), container=True)
+check("no age limit is allowed", level(no_age, "vod") == "ok" and "ohne Altersgrenze" in text_of(no_age))
 
 rows = [item.public() for item in open_bind if item.level != "ok"]
 check("the dashboard shape has a hint and no secret field",
