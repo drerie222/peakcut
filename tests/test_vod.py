@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
@@ -31,18 +32,19 @@ LIVE = "ccccccccccc"
 CHANNEL = "UC1111111111111111111111"
 
 
-def check(name, ok):
-    print(("PASS " if ok else "FAIL ") + name, flush=True)
+def check(name, ok, detail=""):
+    print(("PASS " if ok else "FAIL ") + name + ("" if ok or not detail else "   " + detail), flush=True)
     if not ok:
         fails.append(name)
 
 
 def rss(*ids):
+    # Recent on purpose: a video older than the age limit is left alone, and these fixtures are new.
     entries = []
     for n, vid in enumerate(ids, 1):
         entries.append(
             f"<entry><yt:videoId>{vid}</yt:videoId><title>Fixture {vid}</title>"
-            f"<published>2026-12-{n:02d}T12:00:00+00:00</published></entry>")
+            f"<published>2026-12-16T{n:02d}:00:00+00:00</published></entry>")
     return ("<?xml version='1.0'?><feed xmlns='http://www.w3.org/2005/Atom' "
             "xmlns:yt='http://www.youtube.com/xml/schemas/2015'>" + "".join(entries) + "</feed>")
 
@@ -588,6 +590,212 @@ def test_redirect_and_restart_and_download():
         check("a download in progress is blocked once the disk reserve is crossed", stops)
 
 
+def _log_text(cid):
+    return [row.get("msg") or "" for row in creators.read_log(cid, 80)]
+
+
+def test_spare_slot_and_queue():
+    """A free slot may clip. A full day remembers every new video and takes turns."""
+    now = time.time()
+    young = now - 1800
+    ancient = now - 10 * 86400
+
+    def item(vid, title, published):
+        return vod._item("youtube", vid, title, f"https://www.youtube.com/watch?v={vid}", published, 120, "video")
+
+    with ctx.as_user(UID), quiet(), patch.object(storage, "used_bytes", return_value=0):
+        accounts.save_settings({"watch_recordings": 2})
+        for creator in creators.all_creators():
+            status = creator.get("watch_status") or {}
+            if status.get("state") == "live" and creator.get("auto_watch") and creator.get("channel"):
+                creators.watch_status(creator["id"], creator["channel"], {
+                    "state": "offline", "live_since": 0, "broadcast": "",
+                    "title": "", "embed": "", "started": None})
+        with patch.object(live, "recording_count", return_value=1):
+            check("one recording leaves a slot free, so a published video may start",
+                  vod.blocked_reason() == "" and vod.may_run() is True and vod.download_blocked() is False)
+        with patch.object(live, "recording_count", return_value=2):
+            check("every recording slot full keeps a published video waiting",
+                  vod.blocked_reason() == "recording" and vod.download_blocked() is True)
+        alpha = creators.create(
+            {"name": "Fair Alpha", "channel": "https://www.youtube.com/channel/UCfairaaaaaaaaaaaaaaaaaa",
+             "layout": "full_gameplay", "auto_watch": True},
+            watchlist={"key": "youtube:fair-a", "priority": "B", "order": 4})
+        beta = creators.create(
+            {"name": "Fair Beta", "channel": "https://www.youtube.com/channel/UCfairbbbbbbbbbbbbbbbbbb",
+             "layout": "full_gameplay", "auto_watch": True},
+            watchlist={"key": "youtube:fair-b", "priority": "C", "order": 5})
+        _, alpha_url = watchlist.channel_url(alpha["channel"])
+        _, beta_url = watchlist.channel_url(beta["channel"])
+        creators.watch_status(beta["id"], beta["channel"], {
+            "state": "live", "live_since": now - 120, "broadcast": "beta-live",
+            "title": "Live", "embed": "", "started": now - 120})
+        with patch.object(live, "recording_count", return_value=1):
+            check("a live channel that can take the free slot comes first", vod.blocked_reason() == "live")
+        with patch.object(live, "recording_count", return_value=1), \
+                patch.object(live, "active_for", side_effect=lambda cid: object() if cid == beta["id"] else None):
+            check("the channel already being recorded does not block the spare slot", vod.blocked_reason() == "")
+        creators.watch_status(beta["id"], beta["channel"], {
+            "state": "offline", "live_since": 0, "broadcast": "",
+            "title": "", "embed": "", "started": None})
+
+        for existing in jobs.all_jobs():
+            if existing.get("watch_vod") and existing.get("status") in ("queued", "running"):
+                existing["status"] = "done"
+        lists = {
+            alpha_url: [item("fairaaa0000", "Old alpha", ancient)],
+            beta_url: [item("fairbbb0000", "Old beta", ancient)],
+        }
+
+        def fake_listing(_platform, url, _channel_id=""):
+            return "", list(lists.get(url, [])), "", ""
+
+        with patch.object(vod, "listing", side_effect=fake_listing), patch.object(vod, "_recording", return_value=True):
+            vod.scan([alpha, beta])
+        with patch.object(config, "VOD_QUEUE_MAX", 2), patch.object(vod, "listing", side_effect=fake_listing), \
+                patch.object(vod, "_recording", return_value=True):
+            lists[alpha_url] = [item("fairaaa0000", "Old alpha", ancient),
+                                item("fairaaa1111", "Alpha one", young),
+                                item("fairaaa2222", "Alpha two", young + 10)]
+            lists[beta_url] = [item("fairbbb0000", "Old beta", ancient),
+                               item("fairbbb1111", "Beta one", young + 20)]
+            capped = vod.scan([creators.get(alpha["id"]), creators.get(beta["id"])])
+        queued_keys = [row["key"] for row in vod._load_state()["queue"]]
+        check("a full queue drops the busiest channel's oldest video and keeps the other channel",
+              capped["queued"] == 0 and capped["reason"] == "recording"
+              and queued_keys == ["youtube:fairaaa2222", "youtube:fairbbb1111"],
+              f"reason={capped['reason']} keys={queued_keys}")
+        check("dropping a video is written on that channel",
+              any("list of videos waiting to be clipped is full" in msg for msg in _log_text(alpha["id"])))
+
+        state = vod._load_state()
+        state["queue"] = []
+        state["drops"] = []
+        state["turn"] = ""
+        vod._save_state(state)
+        lists[alpha_url] = [item("fairaaa0000", "Old alpha", ancient),
+                            item("fairaaa3333", "Alpha kept", young)]
+        lists[beta_url] = [item("fairbbb0000", "Old beta", ancient),
+                           item("fairbbb2222", "Beta kept", young + 5)]
+        with patch.object(vod, "listing", side_effect=fake_listing), patch.object(vod, "_recording", return_value=True):
+            vod.scan([creators.get(alpha["id"]), creators.get(beta["id"])])
+            lists[alpha_url] = [item("fairaaa0000", "Old alpha", ancient)]
+            again = vod.scan([creators.get(alpha["id"]), creators.get(beta["id"])])
+            remembered = [row["key"] for row in vod._load_state()["queue"]]
+            line = vod.overview()["line"]
+        check("a video that has left the short list is still waiting",
+              again["queued"] == 0 and remembered == ["youtube:fairaaa3333", "youtube:fairbbb2222"])
+        check("the watchlist can say how many videos are waiting and why",
+              "2 new videos waiting" in line and "Every recording slot is in use" in line)
+
+        aged_logs = sum("older than" in msg for msg in _log_text(alpha["id"]))
+        lists[alpha_url] = [item("fairaaa0000", "Old alpha", ancient),
+                            item("fairaaa9999", "Alpha ancient", ancient)]
+        with patch.object(config, "VOD_MAX_AGE_HOURS", 48), patch.object(vod, "listing", side_effect=fake_listing), \
+                patch.object(vod, "_recording", return_value=True):
+            vod.scan([creators.get(alpha["id"])])
+            vod.scan([creators.get(alpha["id"])])
+        book = vod._load_book()[alpha_url]
+        check("a video past the age limit is remembered, not queued, and logged once",
+              "youtube:fairaaa9999" in book["ids"]
+              and "youtube:fairaaa9999" not in [row["key"] for row in vod._load_state()["queue"]]
+              and sum("older than" in msg for msg in _log_text(alpha["id"])) == aged_logs + 1)
+        check("the watchlist names the video that was left out",
+              "Left out: Alpha ancient" in vod.overview()["line"])
+
+        with patch.object(vod, "listing", side_effect=fake_listing), patch.object(vod, "_recording", return_value=False), \
+                patch.object(vod, "_live_demand", return_value=False):
+            first = vod.scan([creators.get(alpha["id"]), creators.get(beta["id"])])
+            started = jobs.get(first["job"]) if first.get("job") else None
+            if started:
+                started["status"] = "done"
+            second = vod.scan([creators.get(alpha["id"]), creators.get(beta["id"])])
+            other = jobs.get(second["job"]) if second.get("job") else None
+            if other:
+                other["status"] = "done"
+        check("channels take turns, and a video no longer on the list can still start",
+              first["queued"] == 1 and second["queued"] == 1
+              and started and started["watch_vod"] == "youtube:fairaaa3333"
+              and other and other["watch_vod"] == "youtube:fairbbb2222"
+              and vod._load_state()["queue"] == [])
+
+
+def test_switched_off_source_stays_queued():
+    """A source switched off after a video was noticed must not start that video."""
+    now = int(time.time())
+    cases = (
+        ("YouTube", "YOUTUBE_VOD", "https://www.youtube.com/channel/UCoffyoutubeaaaaaaaaaaaa",
+         "youtube", "ytoffvid111", "https://www.youtube.com/watch?v=ytoffvid111"),
+        ("Twitch", "TWITCH_VOD", "https://www.twitch.tv/offtwitchvod",
+         "twitch", "910111213", "https://www.twitch.tv/videos/910111213"),
+        ("Kick", "KICK_VOD", "https://kick.com/offkickvod",
+         "kick", "kickoffvid1", "https://kick.com/video/kickoffvid1"),
+    )
+    with ctx.as_user(UID), quiet(), patch.object(storage, "used_bytes", return_value=0):
+        for existing in jobs.all_jobs():
+            if existing.get("watch_vod") and existing.get("status") in ("queued", "running"):
+                existing["status"] = "done"
+        for label, flag, channel, platform, vid, url in cases:
+            creator = creators.create(
+                {"name": f"Off {label}", "channel": channel, "layout": "full_gameplay", "auto_watch": True},
+                watchlist={"key": f"{platform}:off", "priority": "C", "order": 9})
+            _, canonical = watchlist.channel_url(channel)
+            key = f"{platform}:{vid}"
+            state = vod._load_state()
+            state["queue"] = [vod._queue_row({
+                "key": key, "url": url, "title": f"Waiting {label}", "published": now - 600,
+                "duration": 90, "kind": "video", "channel": canonical, "creator": creator["id"],
+                "noticed": now - 30})]
+            state["turn"] = ""
+            vod._save_state(state)
+
+            def boom(*_a, **_k):
+                raise AssertionError("a switched-off source must not be listed")
+
+            with patch.object(config, flag, False), patch.object(vod, "_recording", return_value=False), \
+                    patch.object(vod, "_live_demand", return_value=False), patch.object(vod, "listing", side_effect=boom):
+                started = vod.scan([creators.get(creator["id"])])
+            waiting = [row["key"] for row in vod._load_state()["queue"]]
+            made = [job for job in jobs.all_jobs() if job.get("watch_vod") == key and job.get("status") != "done"]
+            check(f"a waiting {label} video does not start after that source is switched off",
+                  started["queued"] == 0 and key in waiting and made == [],
+                  f"result={started} queue={waiting}")
+
+        # The switched-off video still leaves when it is older than the limit.
+        state = vod._load_state()
+        aged = [row for row in state["queue"] if row["key"] == "kick:kickoffvid1"]
+        check("the switched-off Kick video is still waiting to age out", bool(aged))
+        if aged:
+            aged[0]["published"] = now - 10 * 86400
+            aged[0]["noticed"] = now - 10 * 86400
+            vod._save_state(state)
+            kick = next(c for c in creators.all_creators() if c["name"] == "Off Kick")
+            with patch.object(config, "KICK_VOD", False), patch.object(config, "VOD_MAX_AGE_HOURS", 48), \
+                    patch.object(vod, "_recording", return_value=False), \
+                    patch.object(vod, "_live_demand", return_value=False):
+                vod.scan([kick])
+            check("a switched-off video still ages out of the queue",
+                  "kick:kickoffvid1" not in [row["key"] for row in vod._load_state()["queue"]])
+
+        # Creating the job is the moment the row leaves. A missing creator does not drop it.
+        keeper = creators.create(
+            {"name": "Still Here", "channel": "https://www.twitch.tv/stillherevod",
+             "layout": "full_gameplay", "auto_watch": True},
+            watchlist={"key": "twitch:still", "priority": "C", "order": 10})
+        _, keep_url = watchlist.channel_url(keeper["channel"])
+        state = vod._load_state()
+        state["queue"] = [vod._queue_row({
+            "key": "twitch:555444333", "url": "https://www.twitch.tv/videos/555444333",
+            "title": "Orphan", "published": now - 100, "duration": 60, "kind": "archive",
+            "channel": keep_url, "creator": "deleted-creator", "noticed": now - 10})]
+        state["turn"] = ""
+        vod._save_state(state)
+        with patch.object(vod, "_recording", return_value=False), patch.object(vod, "_live_demand", return_value=False):
+            orphan = vod.scan([keeper])
+        check("a waiting video whose creator is gone stays in the queue",
+              orphan["queued"] == 0 and "twitch:555444333" in [row["key"] for row in vod._load_state()["queue"]])
+
+
 def main():
     config.user_dir(UID).mkdir(parents=True, exist_ok=True)
     test_parsers()
@@ -599,6 +807,8 @@ def main():
     test_scan_once_and_drafts()
     test_live_still_starts_when_a_vod_is_the_load()
     test_redirect_and_restart_and_download()
+    test_spare_slot_and_queue()
+    test_switched_off_source_stays_queued()
     print("\n%d failed" % len(fails) if fails else "\nALL PASSED", flush=True)
     return 1 if fails else 0
 

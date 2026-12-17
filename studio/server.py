@@ -753,6 +753,7 @@ def _waiting_payload() -> dict:
 def status(request: Request):
     from . import notices
     from . import updates
+    from . import vod
     me_ = _me(request)
     return {"user": auth.public(me_), "update": updates.latest() if me_.is_admin else None, "accounts": config.ACCOUNTS, "disk_full": load.disk_full(), "disk_tight": load.disk_tight(), "no_ffmpeg": bool(_tools.missing()), "links": {"repo": config.REPO_URL, "follow": config.FOLLOW_URL}, "ai": usage.brief(), "unread": notices.unread(),
             "tour": not accounts.settings()["tour_done"], "buffer_drafts": bool(me_.is_admin and buffer.configured()),
@@ -760,6 +761,7 @@ def status(request: Request):
             "quiet_reviews": {"interval_sec": config.QUIET_REVIEW_INTERVAL, "per_hour": config.QUIET_REVIEWS_PER_HOUR},
             "watchlist": {"limit": watchlist.recording_limit(), "ceiling": min(30, config.MAX_LIVE_TOTAL, config.MAX_LIVE_PER_USER),
                           "buffer": bool(me_.is_admin and accounts.settings()["watch_buffer"])},
+            "vod": vod.overview(),
             "youtube": accounts.youtube_ready(), "connect": {p: accounts.can_connect(p) for p in accounts.PLATFORM_NAMES}, "max_upload_mb": config.MAX_UPLOAD_MB, "upload_part_mb": config.UPLOAD_PART_MB, "max_batch": config.MAX_ACTIVE_JOBS_PER_USER,
             "styles": {k: v["label"] for k, v in render.STYLES.items()}, "layouts": render.LAYOUTS,
             **_waiting_payload(), "setup": doctor.for_status()}

@@ -21,13 +21,14 @@ const job = {id:"mobile-recording", kind:"live", watch_broadcast:"fixture", stat
     reason:"Eine ungewöhnlich lange Diagnose mit Unicode: Übertragungsunterbrechung".repeat(4)}]};
 clip.watch_export = {state:"draft"};
 
-async function serve(page) {
+async function serve(page, extraStatus) {
   await page.route("**/*", route => {
     const url = new URL(route.request().url());
     if (url.origin !== site) return route.abort();
     if (url.pathname.startsWith("/app/")) return route.fulfill({body:html, contentType:"text/html"});
     if (url.pathname === "/api/status") return route.fulfill({json:{user:{name:"Fixture"}, links:{},
-      ai:{ready:true}, draft_only:true, styles:{clean:"Clean"}, layouts:{full_gameplay:"Full Gameplay / TikTok"}}});
+      ai:{ready:true}, draft_only:true, styles:{clean:"Clean"}, layouts:{full_gameplay:"Full Gameplay / TikTok"},
+      ...(extraStatus || {})}});
     if (url.pathname === "/api/sync") return route.fulfill({json:{v:1, creators:[creator], jobs:[job], accounts:[]}});
     return route.fulfill({json:{}});
   });
@@ -84,6 +85,17 @@ async function serve(page) {
       }
       await page.close();
     }
+    const notePage = await browser.newPage({viewport:{width:390, height:844}});
+    await serve(notePage, {vod:{pending:2, reason:"recording",
+      line:"2 new videos waiting. Every recording slot is in use, so clipping waits. Live comes first. Left out: Alpha ancient (it is older than the 72 hour limit)."}});
+    await notePage.goto(site + "/app/watchlist");
+    const note = notePage.locator("#vod-queue");
+    await note.waitFor();
+    const noteText = await note.innerText();
+    assert.match(noteText, /2 new videos waiting/);
+    assert.match(noteText, /Left out: Alpha ancient/);
+    assert.doesNotMatch(noteText, /<|script/i);
+    await notePage.close();
     console.log(`${engine.name()}: watchlist geometry, touch controls and mobile views checked`);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
